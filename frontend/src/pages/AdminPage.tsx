@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type Role, type User } from "../api/client";
 import { GlassCard } from "../components/GlassCard";
 import { Breadcrumb } from "../components/Breadcrumb";
@@ -14,6 +14,11 @@ import { Breadcrumb } from "../components/Breadcrumb";
 const ALL_ROLES: Role[] = ["model_owner", "validator", "mrm_committee", "auditor", "admin"];
 
 export function AdminPage() {
+  // Accessibility fix: this label/input pair had no htmlFor/id
+  // association (same issue found and fixed the same way across
+  // LoginPage.tsx, ModelListPage.tsx, and SecurityPage.tsx).
+  const thresholdInputId = useId();
+
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [pendingRoles, setPendingRoles] = useState<Record<string, Role[]>>({});
@@ -112,10 +117,11 @@ export function AdminPage() {
         </div>
         <form onSubmit={saveThreshold} className="flex items-end gap-3 flex-wrap">
           <div className="flex flex-col gap-[5px]">
-            <label className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
+            <label htmlFor={thresholdInputId} className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
               PSI threshold
             </label>
             <input
+              id={thresholdInputId}
               type="number"
               step="0.01"
               min="0.01"

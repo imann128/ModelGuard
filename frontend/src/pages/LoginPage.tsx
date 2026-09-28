@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Logo } from "../components/Logo";
@@ -139,12 +139,21 @@ function Field({
   onChange: (v: string) => void;
   autoFocus?: boolean;
 }) {
+  // Accessibility fix (found while writing this page's test suite, not by
+  // inspection -- Testing Library's getByLabelText, which mirrors how a
+  // screen reader resolves a label, failed outright here): a <label> next
+  // to an <input> with no `htmlFor`/`id` pairing has no programmatic
+  // association at all, despite looking correctly labeled visually.
+  // useId() gives each Field instance its own stable id without the
+  // caller having to invent and pass one.
+  const id = useId();
   return (
     <div className="flex flex-col gap-[5px]">
-      <label className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
+      <label htmlFor={id} className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
         {label}
       </label>
       <input
+        id={id}
         type={type}
         required
         autoFocus={autoFocus}

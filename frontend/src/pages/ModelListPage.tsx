@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, downloadFile, type ModelRecord } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
@@ -339,17 +339,23 @@ function Field({
   required?: boolean;
   textarea?: boolean;
 }) {
+  // Accessibility fix, same issue and same fix as LoginPage.tsx's own
+  // Field component: a bare <label>/<input> pair with no htmlFor/id has no
+  // programmatic association, so a screen reader (and Testing Library's
+  // getByLabelText, which mirrors that resolution) can't connect this
+  // label to its control.
+  const id = useId();
   const shared = "w-full rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold";
   const style = { background: "rgba(255, 255, 255, 0.06)", borderColor: "rgba(236, 245, 226, 0.25)" };
   return (
     <div className="flex flex-col gap-[5px]">
-      <label className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
+      <label htmlFor={id} className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
         {label}
       </label>
       {textarea ? (
-        <textarea required={required} value={value} onChange={(e) => onChange(e.target.value)} className={shared} style={style} rows={2} />
+        <textarea id={id} required={required} value={value} onChange={(e) => onChange(e.target.value)} className={shared} style={style} rows={2} />
       ) : (
-        <input required={required} value={value} onChange={(e) => onChange(e.target.value)} className={shared} style={style} />
+        <input id={id} required={required} value={value} onChange={(e) => onChange(e.target.value)} className={shared} style={style} />
       )}
     </div>
   );

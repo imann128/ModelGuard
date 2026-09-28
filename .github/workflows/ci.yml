@@ -67,6 +67,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      # Punch-list item: automated frontend test suite (Vitest + React
+      # Testing Library). Runs before the build so a broken test fails
+      # fast rather than after paying for a full tsc+vite build.
+      - run: npm test
       # tsc -b (typecheck) then vite build, per package.json's own build
       # script -- a real TypeScript error fails this the same way it would
       # fail a local `npm run build`.

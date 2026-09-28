@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { api, type MfaEnrollResult } from "../api/client";
 import { GlassCard } from "../components/GlassCard";
@@ -11,6 +11,11 @@ import { GlassCard } from "../components/GlassCard";
 type Stage = "idle" | "enrolling" | "showing-codes";
 
 export function SecurityPage() {
+  // Accessibility fix: this label/input pair had no htmlFor/id
+  // association (same issue found and fixed the same way across
+  // LoginPage.tsx, ModelListPage.tsx, and AdminPage.tsx).
+  const confirmCodeInputId = useId();
+
   const { user, refreshUser } = useAuth();
   const [stage, setStage] = useState<Stage>("idle");
   const [enrollment, setEnrollment] = useState<MfaEnrollResult | null>(null);
@@ -143,10 +148,11 @@ export function SecurityPage() {
               Can't scan? Enter this key manually: {enrollment.secret}
             </p>
             <div className="flex flex-col gap-[5px]">
-              <label className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
+              <label htmlFor={confirmCodeInputId} className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
                 6-digit code
               </label>
               <input
+                id={confirmCodeInputId}
                 type="text"
                 value={confirmCode}
                 onChange={(e) => setConfirmCode(e.target.value)}
@@ -207,9 +213,15 @@ export function SecurityPage() {
                 <p className="text-[12.5px]" style={{ color: "rgba(236, 245, 226, 0.72)" }}>
                   Confirm your password and a current code (or a recovery code) to disable MFA.
                 </p>
+                {/* Accessibility fix: placeholder text disappears the
+                    moment someone starts typing and isn't a reliable
+                    accessible name for every assistive technology --
+                    aria-label gives these a real one without changing the
+                    compact placeholder-only visual design. */}
                 <input
                   type="password"
                   placeholder="Password"
+                  aria-label="Password"
                   value={disablePassword}
                   onChange={(e) => setDisablePassword(e.target.value)}
                   className="w-full max-w-[260px] rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold"
@@ -218,6 +230,7 @@ export function SecurityPage() {
                 <input
                   type="text"
                   placeholder="Code"
+                  aria-label="Code"
                   value={disableCode}
                   onChange={(e) => setDisableCode(e.target.value)}
                   className="w-full max-w-[200px] rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold"
