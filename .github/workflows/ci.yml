@@ -1,0 +1,89 @@
+name: CI
+
+# Punch-list item 5: tests now run automatically on every push/PR, not
+# only manually before a commit (see docs/scope-cuts.md's previous "No
+# CI/CD pipeline" line, which this closes). Three jobs, deliberately
+# separate rather than one long script: a failure in one (say, a frontend
+# lint error) still tells you the backend tests passed, instead of one
+# opaque red X covering everything.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    # A real Postgres service container, not SQLite or a mock -- the same
+    # reasoning tests/conftest.py's own docstring gives for why the test
+    # suite uses a real throwaway database: FR9's append-only enforcement
+    # is a genuine DB-level grant/trigger, which nothing in-memory can
+    # exercise.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: modelguard
+          POSTGRES_PASSWORD: modelguard_dev_password
+          POSTGRES_DB: modelguard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U modelguard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Overrides Settings.database_url's dev default (port 5433, chosen
+      # to avoid colliding with a locally-installed Postgres on a
+      # contributor's machine) to match this service container's actual
+      # port. No MODELGUARD_ prefix: Settings has no env_prefix, so
+      # pydantic-settings matches env vars directly against field names.
+      DATABASE_URL: postgresql+psycopg://modelguard:modelguard_dev_password@localhost:5432/modelguard
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      # tsc -b (typecheck) then vite build, per package.json's own build
+      # script -- a real TypeScript error fails this the same way it would
+      # fail a local `npm run build`.
+      - run: npm run build
+
+  # Depends on the two jobs above passing first: no point spending build
+  # minutes on a Docker image built from code that doesn't even compile or
+  # pass its own tests. This job is also this project's only real proof
+  # the Dockerfiles work at all -- Docker Hub is unreachable from the
+  # sandbox this was developed in (an org egress policy, not a bug in the
+  # Dockerfiles), so `docker build` was never runnable there. GitHub's own
+  # runners have normal internet access, so this is where "does this
+  # actually build" gets answered for real, on every push.
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t modelguard-backend ./backend
+      - run: docker build -t modelguard-frontend ./frontend
