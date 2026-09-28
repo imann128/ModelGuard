@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+.env
+node_modules/
+dist/
+.DS_Store
+*.log
+.pytest_cache/
+backend/storage/
+frontend/dist/
+
+.write_test.tmp

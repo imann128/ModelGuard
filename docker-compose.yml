@@ -1,0 +1,71 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: modelguard
+      POSTGRES_PASSWORD: modelguard_dev_password
+      POSTGRES_DB: modelguard
+    ports:
+      # Host port 5433, not 5432: a machine with its own native Postgres
+      # already running (common — e.g. for other projects) will already own
+      # 5432, and Windows will route connections to that native service
+      # instead of this container with no error at the Docker layer, only a
+      # confusing auth failure once psycopg actually connects. 5433 avoids
+      # the collision without touching whatever else runs on the host.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U modelguard"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Punch-list item 6: the app itself, not just Postgres. `depends_on`'s
+  # `condition: service_healthy` is what actually matters here (not just
+  # ordering) -- without it, compose starts backend as soon as the db
+  # *container* exists, which is well before Postgres inside it is ready
+  # to accept connections, and the entrypoint's `alembic upgrade head`
+  # would fail on a fresh `docker compose up` more often than it wouldn't.
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Talks to `db` by its compose service name over the internal
+      # network, not localhost:5433 -- 5433 is only the *host*-side port
+      # mapping for connecting from outside compose (a local psql client,
+      # a non-containerized backend during development).
+      DATABASE_URL: postgresql+psycopg://modelguard:modelguard_dev_password@db:5432/modelguard
+      # Must match wherever the frontend container is actually reachable
+      # from a browser (its host-mapped port below), not its internal
+      # container port -- CORS checks the browser's Origin header, which
+      # reflects the URL address-barred, not container-to-container
+      # networking.
+      CORS_ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+    ports:
+      - "8000:8000"
+    healthcheck:
+      # No curl/wget in python:3.11-slim by design (smaller image); the
+      # interpreter that's already in the image can make the same request
+      # itself, so this needs no extra package.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  pgdata:

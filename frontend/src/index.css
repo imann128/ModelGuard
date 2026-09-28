@@ -1,0 +1,135 @@
+@import "tailwindcss";
+@import "@fontsource/lora/500.css";
+@import "@fontsource/lora/600.css";
+
+/*
+ * Brand palette: "vaulted ledger" redesign (replaces the earlier navy/blue
+ * "Financial Stability" palette, superseded per the mockup the user supplied
+ * at project root, `ModelGuard Redesign Standalone.html`, reproduced here
+ * pixel-for-pixel). Dark, glass-over-texture surfaces with a mustard-gold
+ * accent and serif display type, evoking an old ledger/vault rather than a
+ * generic corporate dashboard.
+ *   void         #291100, page base, card borders, dark text-on-gold
+ *   cream        #ECF5E2, primary text on dark surfaces
+ *   gold         #D4C04D, accent: buttons, active nav, corner brackets, links
+ *   gold-dark    #7A5A10, text on tan status pills
+ *   danger       #FF8A8A, challenge/danger outline+text
+ *   danger-solid #C0392B, solid alert pills (breach, challenge status)
+ *   success      #A9D989, positive metric deltas
+ * Status/breach colors stay semantic (never brand-recolored); see
+ * StatusBadge and MetricChart, which is exactly what this palette already
+ * does: SIGNED_OFF gets gold (positive), CHALLENGE/BREACH get red, not a
+ * brand color repurposed for meaning.
+ */
+@theme {
+  --color-void: #291100;
+  --color-cream: #ecf5e2;
+  --color-gold: #d4c04d;
+  --color-gold-dark: #7a5a10;
+  --color-danger: #ff8a8a;
+  --color-danger-solid: #c0392b;
+  --color-success: #a9d989;
+  --font-serif: "Lora", Georgia, serif;
+}
+
+body {
+  @apply text-cream;
+  background-color: var(--color-void);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+/* Fixed full-viewport texture + gradient wash, sitting behind every page.
+   Mirrors the mockup exactly: a desaturated/darkened financial-chart photo
+   (src/assets/finance-texture.jpg) under a near-opaque dark gradient, so it
+   reads as ambient depth rather than a visible photo. */
+.bg-texture-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-image: url("./assets/finance-texture.jpg");
+  background-size: cover;
+  background-position: center center;
+  filter: brightness(0.28) saturate(0.6) blur(1px);
+}
+.bg-gradient-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(160deg, rgba(12, 9, 5, 0.86), rgba(12, 20, 12, 0.9));
+}
+
+/* The frosted "glass over vellum" card used for every panel: model list
+   container, detail cards, login card, monitoring tiles. */
+.glass-card {
+  position: relative;
+  background: rgba(236, 245, 226, 0.16);
+  backdrop-filter: blur(24px) saturate(130%);
+  border: 2px solid var(--color-void);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 3px rgba(236, 245, 226, 0.3),
+    0 8px 32px rgba(0, 0, 0, 0.25);
+}
+
+/* Four gold corner brackets, ledger-plate style: a decorative frame drawn
+   on top of .glass-card via absolutely positioned corner marks. */
+.corner-brackets::before,
+.corner-brackets::after,
+.corner-brackets > .corner-bl,
+.corner-brackets > .corner-br {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  border-color: var(--color-gold);
+}
+.corner-brackets::before {
+  top: 6px;
+  left: 6px;
+  border-top: 2px solid var(--color-gold);
+  border-left: 2px solid var(--color-gold);
+}
+.corner-brackets::after {
+  top: 6px;
+  right: 6px;
+  border-top: 2px solid var(--color-gold);
+  border-right: 2px solid var(--color-gold);
+}
+.corner-brackets > .corner-bl {
+  bottom: 6px;
+  left: 6px;
+  border-bottom: 2px solid var(--color-gold);
+  border-left: 2px solid var(--color-gold);
+}
+.corner-brackets > .corner-br {
+  bottom: 6px;
+  right: 6px;
+  border-bottom: 2px solid var(--color-gold);
+  border-right: 2px solid var(--color-gold);
+}
+
+/* Hard "stamped ledger" button shadow: an offset solid shadow instead of a
+   blur, matching the mockup's Sign In / Register / Sign Off buttons. */
+.btn-stamped {
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+.btn-stamped:active {
+  transform: translate(2px, 2px);
+  box-shadow: none !important;
+}
+
+/* A real, consistent keyboard-focus ring across every interactive element.
+   :focus-visible keeps it from flashing on mouse clicks, and !important
+   overrides the `focus:outline-none` utility used on inputs elsewhere for
+   the border-color-only focus state (that state stays, this adds the ring
+   back for keyboard users, which a site can't skip for accessibility). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--color-gold) !important;
+  outline-offset: 2px;
+}
