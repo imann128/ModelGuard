@@ -10,7 +10,7 @@ needs no external dependency -- it's a shared secret plus an algorithm
 `totp_secret` being plaintext-at-rest rather than KMS-encrypted.
 
 Uses pyotp (well-supported, not hand-rolled crypto) for the same reason
-app/core/security.py gives for python-jose/passlib: auth primitives are a
+app/core/security.py gives for PyJWT/passlib: auth primitives are a
 solved problem, not worth re-solving here.
 """
 import base64

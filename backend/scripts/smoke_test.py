@@ -9,6 +9,7 @@ foundation actually hold together" check called for before moving on:
 - Illegal transitions are rejected (e.g. sign-off from CHALLENGE)
 - Every step produced an audit_log row
 """
+import os
 import sys
 
 import httpx
@@ -32,7 +33,7 @@ def auth_headers(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-admin_token = login("admin@modelguard.example", "AdminPass123!")
+admin_token = login("admin@modelguard.example", os.environ["SEED_ADMIN_PASSWORD"])
 print("OK: admin login")
 
 users = {}
