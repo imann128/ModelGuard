@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Point-in-time accessibility audit output (scripts/a11y-audit.mjs); the
+# findings are written up in docs/scope-cuts.md, not this raw report.
+a11y-audit-results.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -22,3 +26,4 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+e2e-output/
