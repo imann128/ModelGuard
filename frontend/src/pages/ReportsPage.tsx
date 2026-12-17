@@ -6,6 +6,23 @@ import { useToast } from "../components/Toast";
 import { describeAction, formatDateTime } from "../lib/format";
 import { usePageTitle } from "../lib/usePageTitle";
 
+/** Report downloads use responseType "blob", so when the server rejects one
+ * (404 "Model not found", 403, ...) the JSON error body also arrives as a
+ * Blob. errorMessage() only reads a parsed `detail`, so every failure showed
+ * the generic fallback instead of the server's reason. Parse the Blob back
+ * into JSON first, when it is JSON. */
+async function readBlobError(err: unknown): Promise<unknown> {
+  const response = (err as { response?: { data?: unknown } })?.response;
+  if (response && response.data instanceof Blob) {
+    try {
+      response.data = JSON.parse(await response.data.text());
+    } catch {
+      // Not JSON (e.g. a proxy's HTML error page): keep the fallback message.
+    }
+  }
+  return err;
+}
+
 /** FR10 reports. Both exports are generated server-side from stored records
  * and every export is written to the audit log. */
 export function ReportsPage() {
@@ -35,7 +52,7 @@ export function ReportsPage() {
       toast("Report downloaded.");
       loadHistory();
     } catch (err) {
-      toast(errorMessage(err, "Couldn't generate the report."));
+      toast(errorMessage(await readBlobError(err), "Couldn't generate the report."));
     } finally {
       setBusy(null);
     }
@@ -64,6 +81,7 @@ export function ReportsPage() {
               ))}
             </select>
           </div>
+          {models.length === 0 && <p className="muted small">No models registered yet, so there is nothing to export.</p>}
           <button className="btn btn-primary" disabled={!modelId || busy === "pdf"} onClick={() => run("pdf", `/models/${modelId}/reports/audit-package`, "audit-package.pdf")}>
             {busy === "pdf" ? "Generating..." : "Generate PDF"}
           </button>
