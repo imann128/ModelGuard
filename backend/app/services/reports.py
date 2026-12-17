@@ -13,6 +13,7 @@ plausibly want the same PDF for their own records.
 """
 import io
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
@@ -22,7 +23,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.audit import AuditLog
@@ -54,7 +55,12 @@ def generate_model_audit_package_pdf(db: Session, model: ModelRecord) -> bytes:
     styles = getSampleStyleSheet()
     story = []
 
-    story.append(Paragraph(f"Model Audit Package: {model.name}", styles["Title"]))
+    # ReportLab's Paragraph parses its text as mini-XML markup, so a model
+    # name such as "Credit <b>Score" or "Model <v2" would raise a parse error
+    # and turn the whole download into a 500. User-entered text is escaped
+    # before it goes into a Paragraph. (Table cells take plain strings and
+    # are not parsed, so they need no escaping.)
+    story.append(Paragraph(f"Model Audit Package: {escape(model.name)}", styles["Title"]))
     story.append(
         Paragraph(
             f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}", styles["Normal"]
@@ -195,19 +201,19 @@ def generate_portfolio_summary_xlsx(db: Session) -> bytes:
 
     models = list(db.scalars(select(ModelRecord).order_by(ModelRecord.name)))
     for model in models:
-        open_findings_count = len(
-            list(
-                db.scalars(
-                    select(Finding).where(
-                        Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED
-                    )
-                )
-            )
+        # COUNT in the database instead of loading every open finding row
+        # into Python just to take len() of the list.
+        open_findings_count = db.scalar(
+            select(func.count())
+            .select_from(Finding)
+            .where(Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED)
         )
+        # limit(1): only the newest PSI row is needed, not the whole history.
         latest_psi = db.scalar(
             select(Metric)
             .where(Metric.model_id == model.id, Metric.metric_type == MetricType.PSI)
             .order_by(Metric.computed_at.desc())
+            .limit(1)
         )
         ws.append(
             [

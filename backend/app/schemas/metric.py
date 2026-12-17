@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import MetricType
 
@@ -72,6 +72,17 @@ class DriftThresholdSet(BaseModel):
     metric_type: MetricType
     threshold: float
     rationale: str = Field(..., min_length=1, description="Required: no silent/undocumented thresholds")
+
+    @field_validator("rationale")
+    @classmethod
+    def _rationale_has_text(cls, v: str) -> str:
+        """min_length=1 alone lets a single space through, which satisfies
+        the letter of "rationale required" but not its point (an audited,
+        human-readable reason for the threshold)."""
+        v = v.strip()
+        if not v:
+            raise ValueError("A rationale is required when setting a drift threshold")
+        return v
 
 
 class DriftThresholdOut(BaseModel):

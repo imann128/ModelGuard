@@ -25,6 +25,13 @@ from app.services.audit import write_audit_log
 router = APIRouter(tags=["findings"])
 
 
+def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
+    model = db.get(ModelRecord, model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    return model
+
+
 @router.post(
     "/api/models/{model_id}/findings", response_model=FindingOut, status_code=201
 )
@@ -34,11 +41,12 @@ def create_finding(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RoleName.VALIDATOR, RoleName.MRM_COMMITTEE)),
 ):
-    model = db.get(ModelRecord, model_id)
-    if model is None:
-        raise HTTPException(status_code=404, detail="Model not found")
-    if not payload.description.strip():
-        raise HTTPException(status_code=422, detail="Finding requires a non-empty description")
+    _get_model_or_404(db, model_id)
+    # Without this check, an unknown assignee only fails at the database's
+    # foreign-key constraint on commit, which surfaces as a 500. It is a
+    # client input error, so it gets a 422 that says what is wrong.
+    if db.get(User, payload.assigned_to) is None:
+        raise HTTPException(status_code=422, detail="Assigned user not found")
 
     finding = Finding(
         model_id=model_id,
@@ -66,7 +74,15 @@ def list_findings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return list(db.scalars(select(Finding).where(Finding.model_id == model_id)))
+    """Oldest first, so the tracker reads in the order issues were raised.
+    An unknown model is a 404, not an empty list: an empty list would read
+    as "this model has no findings" when the model doesn't exist at all."""
+    _get_model_or_404(db, model_id)
+    return list(
+        db.scalars(
+            select(Finding).where(Finding.model_id == model_id).order_by(Finding.created_at)
+        )
+    )
 
 
 @router.patch("/api/findings/{finding_id}/status", response_model=FindingOut)
@@ -96,6 +112,10 @@ def update_finding_status(
     finding.status = payload.status
     if payload.status == FindingStatus.RESOLVED:
         finding.resolved_at = datetime.now(timezone.utc)
+    else:
+        # Reopening a resolved finding must clear the old resolution time,
+        # otherwise an open finding would still report when it was "resolved".
+        finding.resolved_at = None
 
     write_audit_log(
         db, actor_id=current_user.id, action="update_finding_status",
