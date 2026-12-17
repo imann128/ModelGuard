@@ -5,7 +5,7 @@ import { api, type LoginResult, type User } from "../api/client";
 // (token already stored, `user` already refreshed), or the account has
 // TOTP enabled and a second step is needed -- the caller (LoginPage) is
 // handed the short-lived mfa_token to pass to `verifyMfa`.
-export type LoginOutcome = { mfaRequired: false } | { mfaRequired: true; mfaToken: string };
+type LoginOutcome = { mfaRequired: false } | { mfaRequired: true; mfaToken: string };
 
 interface AuthContextValue {
   user: User | null;
@@ -65,9 +65,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await fetchMe();
   };
 
+  // Sign out = drop the token and do a full page load to /login. The user
+  // state is deliberately not reset first: that would re-render the current
+  // page's route guard, which redirects to sign-in remembering the page, so
+  // the next sign-in (possibly by someone else on a shared computer) would
+  // land on the previous user's page. The reload also clears everything the
+  // previous user had loaded into memory.
   const logout = () => {
     localStorage.removeItem("mg_token");
-    setUser(null);
+    window.location.replace("/login");
   };
 
   return (

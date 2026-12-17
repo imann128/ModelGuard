@@ -9,9 +9,9 @@ import type { WorkflowState } from "../../api/client";
 // lookups, so a mismatch renders undefined rather than throwing).
 const CASES: { status: WorkflowState; expectedLabel: string }[] = [
   { status: "submitted", expectedLabel: "Submitted" },
-  { status: "under_review", expectedLabel: "Under Review" },
+  { status: "under_review", expectedLabel: "Under review" },
   { status: "challenge", expectedLabel: "Challenge" },
-  { status: "sign_off", expectedLabel: "Signed Off" },
+  { status: "sign_off", expectedLabel: "Signed off" },
 ];
 
 describe("StatusBadge", () => {

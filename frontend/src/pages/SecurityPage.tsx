@@ -1,264 +1,146 @@
-import { useId, useState } from "react";
+import { useState, type FormEvent } from "react";
+import { api, errorMessage, type MfaEnrollResult } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { api, type MfaEnrollResult } from "../api/client";
-import { GlassCard } from "../components/GlassCard";
+import { useBreadcrumb } from "../components/Breadcrumb";
+import { Field } from "../components/Field";
+import { useToast } from "../components/Toast";
+import { usePageTitle } from "../lib/usePageTitle";
 
-// Self-service TOTP enrollment/management (punch-list item 2). Deliberately
-// its own page rather than a modal off AdminPage: this is account security
-// for the signed-in user themselves, not an admin action on someone else's
-// account -- AdminPage's user management stays about roles/thresholds, this
-// is "/security" for "my own login."
 type Stage = "idle" | "enrolling" | "showing-codes";
 
+/** Self-service TOTP two-factor authentication for the signed-in user:
+ * enroll -> confirm with a code -> (later) disable with password + code. */
 export function SecurityPage() {
-  // Accessibility fix: this label/input pair had no htmlFor/id
-  // association (same issue found and fixed the same way across
-  // LoginPage.tsx, ModelListPage.tsx, and AdminPage.tsx).
-  const confirmCodeInputId = useId();
-
+  usePageTitle("Security");
+  useBreadcrumb([{ label: "Dashboard", to: "/dashboard" }, { label: "Security" }]);
   const { user, refreshUser } = useAuth();
+  const toast = useToast();
   const [stage, setStage] = useState<Stage>("idle");
   const [enrollment, setEnrollment] = useState<MfaEnrollResult | null>(null);
   const [confirmCode, setConfirmCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
-  const [showDisableForm, setShowDisableForm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   if (!user) return null;
 
   const startEnroll = async () => {
-    setError(null);
     setBusy(true);
+    setError(null);
     try {
       const res = await api.post<MfaEnrollResult>("/auth/mfa/enroll");
       setEnrollment(res.data);
       setStage("enrolling");
-    } catch {
-      setError("Could not start MFA setup. Try again.");
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const confirmEnroll = async () => {
-    setError(null);
+  const confirm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(confirmCode.trim())) {
+      setError("Enter the 6-digit code from your authenticator app.");
+      return;
+    }
     setBusy(true);
+    setError(null);
     try {
-      await api.post("/auth/mfa/confirm", { code: confirmCode });
-      setConfirmCode("");
-      setStage("showing-codes");
+      await api.post("/auth/mfa/confirm", { code: confirmCode.trim() });
       await refreshUser();
-    } catch {
-      setError("That code didn't match. Check your authenticator app and try again.");
+      setStage("showing-codes");
+      toast("Two-factor authentication is on.");
+    } catch (err) {
+      setError(errorMessage(err, "That code didn't match. Check your app's clock and try again."));
     } finally {
       setBusy(false);
     }
   };
 
-  const disableMfa = async () => {
-    setError(null);
+  const disable = async (e: FormEvent) => {
+    e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
-      await api.post("/auth/mfa/disable", { password: disablePassword, code: disableCode });
+      await api.post("/auth/mfa/disable", { password: disablePassword, code: disableCode.trim() });
+      await refreshUser();
       setDisablePassword("");
       setDisableCode("");
-      setShowDisableForm(false);
-      await refreshUser();
-    } catch {
-      setError("Could not disable MFA. Check your password and code.");
+      setStage("idle");
+      toast("Two-factor authentication is off.");
+    } catch (err) {
+      setError(errorMessage(err, "Password or code was wrong."));
     } finally {
       setBusy(false);
     }
-  };
-
-  const finishSetup = () => {
-    setStage("idle");
-    setEnrollment(null);
   };
 
   return (
-    <div className="flex flex-col gap-6 max-w-[560px]">
-      <div>
-        <h1 className="font-serif text-2xl font-semibold text-cream m-0">Security</h1>
-        <p className="text-sm mt-1" style={{ color: "rgba(236, 245, 226, 0.7)" }}>
-          Two-factor login for your own account.
-        </p>
+    <>
+      <div className="page-title">
+        <div>
+          <h1>Security</h1>
+          <p className="muted subtitle">Protect your account with a one-time code from an authenticator app.</p>
+        </div>
       </div>
+      {error && <div className="alert alert-danger show" role="alert">{error}</div>}
 
-      {error && (
-        <div
-          className="text-sm rounded px-3 py-2 border"
-          style={{ color: "var(--color-danger)", background: "rgba(255, 138, 138, 0.12)", borderColor: "rgba(255, 138, 138, 0.4)" }}
-        >
-          {error}
-        </div>
-      )}
-
-      <GlassCard className="p-6 flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-serif text-lg font-semibold text-cream m-0">Authenticator app (TOTP)</h2>
-            <p className="text-[13px] mt-1" style={{ color: "rgba(236, 245, 226, 0.72)" }}>
-              {user.mfa_enabled
-                ? "Enabled. A code from your authenticator app is required at every login."
-                : "Not enabled. Anyone with your password alone can sign in."}
-            </p>
-          </div>
-          <span
-            className="shrink-0 text-[11px] font-bold uppercase tracking-wide rounded-full px-2.5 py-1"
-            style={
-              user.mfa_enabled
-                ? { color: "#5FE0A0", background: "rgba(95, 224, 160, 0.14)" }
-                : { color: "rgba(236, 245, 226, 0.6)", background: "rgba(236, 245, 226, 0.08)" }
-            }
-          >
-            {user.mfa_enabled ? "On" : "Off"}
-          </span>
-        </div>
-
-        {stage === "idle" && !user.mfa_enabled && (
-          <button
-            onClick={startEnroll}
-            disabled={busy}
-            className="btn-stamped self-start bg-gold text-void border-2 border-void rounded-[2px] px-5 py-2.5 text-sm font-bold tracking-[0.04em] uppercase cursor-pointer disabled:opacity-50"
-            style={{ boxShadow: "#291100 4px 4px 0px" }}
-          >
-            {busy ? "Starting..." : "Set up MFA"}
+      {stage === "showing-codes" && enrollment ? (
+        <section className="panel">
+          <h2>Save your recovery codes</h2>
+          <p className="muted">Each code works once if you lose your phone. They will not be shown again.</p>
+          <ul className="codes">
+            {enrollment.recovery_codes.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+          <button className="btn btn-primary" onClick={() => { setStage("idle"); setEnrollment(null); }}>
+            I've saved them
           </button>
-        )}
-
-        {stage === "enrolling" && enrollment && (
-          <div className="flex flex-col gap-4">
-            <p className="text-[13px]" style={{ color: "rgba(236, 245, 226, 0.78)" }}>
-              Scan this with Google Authenticator, 1Password, Authy, or any TOTP app, then enter the
-              6-digit code it shows to confirm setup.
-            </p>
-            <img
-              src={`data:image/png;base64,${enrollment.qr_code_png_base64}`}
-              alt="MFA QR code"
-              width={180}
-              height={180}
-              className="rounded border self-start"
-              style={{ borderColor: "rgba(236, 245, 226, 0.25)", background: "#fff", padding: 8 }}
-            />
-            <p className="text-[12px] font-mono break-all" style={{ color: "rgba(236, 245, 226, 0.6)" }}>
-              Can't scan? Enter this key manually: {enrollment.secret}
-            </p>
-            <div className="flex flex-col gap-[5px]">
-              <label htmlFor={confirmCodeInputId} className="text-[12.5px] font-semibold tracking-wide" style={{ color: "rgba(236, 245, 226, 0.85)" }}>
-                6-digit code
-              </label>
-              <input
-                id={confirmCodeInputId}
-                type="text"
-                value={confirmCode}
-                onChange={(e) => setConfirmCode(e.target.value)}
-                className="w-full max-w-[200px] rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold"
-                style={{ background: "rgba(255, 255, 255, 0.06)", borderColor: "rgba(236, 245, 226, 0.25)" }}
-              />
-            </div>
-            <button
-              onClick={confirmEnroll}
-              disabled={busy || confirmCode.length === 0}
-              className="btn-stamped self-start bg-gold text-void border-2 border-void rounded-[2px] px-5 py-2.5 text-sm font-bold tracking-[0.04em] uppercase cursor-pointer disabled:opacity-50"
-              style={{ boxShadow: "#291100 4px 4px 0px" }}
-            >
-              {busy ? "Confirming..." : "Confirm and enable"}
+        </section>
+      ) : stage === "enrolling" && enrollment ? (
+        <section className="panel">
+          <h2>Scan this code</h2>
+          <p className="muted">Scan with Google Authenticator, Microsoft Authenticator or similar, then enter the 6-digit code it shows.</p>
+          <img className="qr" src={`data:image/png;base64,${enrollment.qr_code_png_base64}`} alt="QR code for your authenticator app" />
+          <p className="small mt-14">Can't scan? Enter this key manually:</p>
+          <p className="secret">{enrollment.secret}</p>
+          <form noValidate onSubmit={confirm} className="mt-14">
+            <Field label="6-digit code">
+              {(p) => <input {...p} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} />}
+            </Field>
+            <button className="btn btn-primary" type="submit" disabled={busy}>
+              {busy ? "Checking..." : "Turn on two-factor"}
             </button>
-          </div>
-        )}
-
-        {stage === "showing-codes" && enrollment && (
-          <div className="flex flex-col gap-3">
-            <p className="text-[13px] font-semibold" style={{ color: "#5FE0A0" }}>
-              MFA is now enabled. Save these recovery codes somewhere safe.
-            </p>
-            <p className="text-[12.5px]" style={{ color: "rgba(236, 245, 226, 0.72)" }}>
-              Each code works once, and gets you back in if you lose access to your authenticator app.
-              They will not be shown again.
-            </p>
-            <div
-              className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded border p-3 font-mono text-[13px]"
-              style={{ borderColor: "rgba(236, 245, 226, 0.25)", background: "rgba(255, 255, 255, 0.04)", color: "#ECF5E2" }}
-            >
-              {enrollment.recovery_codes.map((c) => (
-                <span key={c}>{c}</span>
-              ))}
-            </div>
-            <button
-              onClick={finishSetup}
-              className="btn-stamped self-start bg-gold text-void border-2 border-void rounded-[2px] px-5 py-2.5 text-sm font-bold tracking-[0.04em] uppercase cursor-pointer"
-              style={{ boxShadow: "#291100 4px 4px 0px" }}
-            >
-              I've saved these
+          </form>
+        </section>
+      ) : user.mfa_enabled ? (
+        <section className="panel">
+          <h2>Two-factor authentication is on</h2>
+          <p className="muted">To turn it off, confirm your password and a current code.</p>
+          <form noValidate onSubmit={disable}>
+            <Field label="Password">
+              {(p) => <input {...p} type="password" autoComplete="current-password" value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} />}
+            </Field>
+            <Field label="Code or recovery code">
+              {(p) => <input {...p} autoComplete="one-time-code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} />}
+            </Field>
+            <button className="btn btn-outline" type="submit" disabled={busy}>
+              Turn off two-factor
             </button>
-          </div>
-        )}
-
-        {user.mfa_enabled && stage === "idle" && (
-          <div className="flex flex-col gap-3 pt-1">
-            {!showDisableForm ? (
-              <button
-                onClick={() => setShowDisableForm(true)}
-                className="btn-stamped self-start text-[13px] font-bold tracking-[0.04em] uppercase rounded-[2px] px-4 py-2 cursor-pointer"
-                style={{ background: "transparent", color: "#FF8A8A", border: "2px solid #FF8A8A", boxShadow: "#FF8A8A 4px 4px 0px" }}
-              >
-                Disable MFA
-              </button>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <p className="text-[12.5px]" style={{ color: "rgba(236, 245, 226, 0.72)" }}>
-                  Confirm your password and a current code (or a recovery code) to disable MFA.
-                </p>
-                {/* Accessibility fix: placeholder text disappears the
-                    moment someone starts typing and isn't a reliable
-                    accessible name for every assistive technology --
-                    aria-label gives these a real one without changing the
-                    compact placeholder-only visual design. */}
-                <input
-                  type="password"
-                  placeholder="Password"
-                  aria-label="Password"
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                  className="w-full max-w-[260px] rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold"
-                  style={{ background: "rgba(255, 255, 255, 0.06)", borderColor: "rgba(236, 245, 226, 0.25)" }}
-                />
-                <input
-                  type="text"
-                  placeholder="Code"
-                  aria-label="Code"
-                  value={disableCode}
-                  onChange={(e) => setDisableCode(e.target.value)}
-                  className="w-full max-w-[200px] rounded text-sm text-cream px-3 py-2.5 border focus:outline-none focus:border-gold"
-                  style={{ background: "rgba(255, 255, 255, 0.06)", borderColor: "rgba(236, 245, 226, 0.25)" }}
-                />
-                <div className="flex gap-2.5">
-                  <button
-                    onClick={disableMfa}
-                    disabled={busy || !disablePassword || !disableCode}
-                    className="btn-stamped text-[13px] font-bold tracking-[0.04em] uppercase rounded-[2px] px-4 py-2 cursor-pointer disabled:opacity-40"
-                    style={{ background: "transparent", color: "#FF8A8A", border: "2px solid #FF8A8A", boxShadow: "#FF8A8A 4px 4px 0px" }}
-                  >
-                    {busy ? "Disabling..." : "Confirm disable"}
-                  </button>
-                  <button
-                    onClick={() => setShowDisableForm(false)}
-                    disabled={busy}
-                    className="btn-stamped text-[13px] font-bold tracking-[0.04em] uppercase rounded-[2px] px-4 py-2 cursor-pointer disabled:opacity-40"
-                    style={{ background: "transparent", color: "#ECF5E2", border: "2px solid rgba(236, 245, 226, 0.4)", boxShadow: "rgba(236, 245, 226, 0.4) 4px 4px 0px" }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </GlassCard>
-    </div>
+          </form>
+        </section>
+      ) : (
+        <section className="panel">
+          <h2>Two-factor authentication is off</h2>
+          <p className="muted">With it on, signing in needs your password and a code from your phone, so a stolen password alone is not enough.</p>
+          <button className="btn btn-primary" onClick={startEnroll} disabled={busy}>
+            Set up two-factor
+          </button>
+        </section>
+      )}
+    </>
   );
 }
