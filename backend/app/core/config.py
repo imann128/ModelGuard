@@ -1,3 +1,4 @@
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,13 +15,12 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # Port 5433, matching docker-compose.yml's host mapping (not Postgres's
-    # usual 5432) so this doesn't collide with a native Postgres install
-    # already running on the host for other projects. Override via .env if
-    # your setup differs.
-    database_url: str = "postgresql+psycopg://modelguard:modelguard_dev_password@localhost:5433/modelguard"
-
-    jwt_secret_key: str = "dev-only-secret-change-me"
+    # Secrets are never hard-coded here (CS344 rubric: no passwords or keys
+    # in the repository). Both values are required and come from the
+    # environment or from backend/.env, which is git-ignored. Copy
+    # backend/.env.example to backend/.env to get started locally.
+    database_url: str
+    jwt_secret_key: str = Field(min_length=32)
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60 * 8  # 8-hour session, prototype-scale
 
@@ -57,6 +57,29 @@ class Settings(BaseSettings):
     # Defaults to the Vite dev server origin so local development keeps working
     # out of the box.
     cors_allowed_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+
+    # Public demo-request form (Contact page): per-IP throttle so the one
+    # unauthenticated write endpoint cannot be used to flood the table.
+    contact_rate_limit_max_attempts: int = 5
+    contact_rate_limit_window_seconds: float = 600.0
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def _reject_placeholder(cls, v: str) -> str:
+        if "CHANGE_ME" in v:
+            raise ValueError("JWT_SECRET_KEY is still the example placeholder; generate a random one")
+        return v
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg_driver(cls, v: str) -> str:
+        # Hosting providers (Render, Railway, Heroku) hand out
+        # "postgres://" or "postgresql://" URLs; SQLAlchemy needs the
+        # driver named explicitly to use psycopg 3.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def cors_allowed_origins_list(self) -> list[str]:

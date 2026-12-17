@@ -10,6 +10,6 @@ import { useAuth } from "./AuthContext";
 // just keeps a non-admin from seeing a page full of 403s.
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  if (!user?.roles.includes("admin")) return <Navigate to="/models" replace />;
+  if (!user?.roles.includes("admin")) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }

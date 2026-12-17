@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import ensure_can_write_model, get_current_user, require_roles
 from app.api.pagination import Pagination, pagination_params
 from app.db.session import get_db
 from app.models.drift_threshold import DriftThreshold
@@ -35,6 +35,14 @@ from app.services.drift import check_and_alert, resolve_effective_thresholds_bul
 router = APIRouter(tags=["metrics"])
 
 
+# Who may submit monitoring data. Auditor and Admin are read-only for model data.
+_can_ingest = require_roles(RoleName.MODEL_OWNER, RoleName.VALIDATOR, RoleName.MRM_COMMITTEE)
+
+
+def _require_ingest_access(db: Session, model_id: uuid.UUID, user: User) -> None:
+    ensure_can_write_model(_get_model_or_404(db, model_id), user)
+
+
 def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
     model = db.get(ModelRecord, model_id)
     if model is None:
@@ -47,10 +55,10 @@ def ingest_classifier_metrics(
     model_id: uuid.UUID,
     payload: ClassifierMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_can_ingest),
 ):
     """Computes and stores AUC/GINI/KS from one (y_true, y_score) dataset."""
-    _get_model_or_404(db, model_id)
+    _require_ingest_access(db, model_id, current_user)
     computed: dict[MetricType, tuple[float, dict | None]] = {}
 
     try:
@@ -61,7 +69,7 @@ def ingest_classifier_metrics(
         if MetricType.KS in payload.metric_types:
             computed[MetricType.KS] = (metrics_service.compute_ks(payload.y_true, payload.y_score), None)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from None
 
     results = []
     for metric_type, (value, details) in computed.items():
@@ -89,13 +97,13 @@ def ingest_backtest_metric(
     model_id: uuid.UUID,
     payload: BacktestMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_can_ingest),
 ):
-    _get_model_or_404(db, model_id)
+    _require_ingest_access(db, model_id, current_user)
     try:
         value = metrics_service.compute_backtest_brier(payload.y_true, payload.y_pred_proba)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from None
 
     metric = Metric(
         model_id=model_id, metric_type=MetricType.BACKTEST, value=value,
@@ -118,13 +126,13 @@ def ingest_psi_metric(
     model_id: uuid.UUID,
     payload: PsiMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_can_ingest),
 ):
-    _get_model_or_404(db, model_id)
+    _require_ingest_access(db, model_id, current_user)
     try:
         value, details = metrics_service.compute_psi(payload.expected, payload.actual, bins=payload.bins)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from None
 
     metric = Metric(model_id=model_id, metric_type=MetricType.PSI, value=value, details=details)
     db.add(metric)

@@ -1,5 +1,4 @@
 """FR11 (regulatory mapping), FR12 (notifications), FR13 (admin panel)."""
-import uuid
 
 
 def register_model(client, owner, name="Notif Test Model"):

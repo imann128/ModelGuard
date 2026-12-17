@@ -16,3 +16,5 @@ from app.models.notification import Notification  # noqa: F401
 from app.models.regulatory import RegulatoryMapping  # noqa: F401
 from app.models.drift_threshold import DriftThreshold  # noqa: F401
 from app.models.system_setting import SystemSetting  # noqa: F401
+from app.models.contact_request import ContactRequest  # noqa: F401
+from app.models.rate_limit import RateLimitHit  # noqa: F401

@@ -18,7 +18,13 @@ from app.models.enums import MetricType
 _MAX_METRIC_ARRAY_LENGTH = 1_000_000
 
 
-class ClassifierMetricRequest(BaseModel):
+class _FiniteModel(BaseModel):
+    """Rejects NaN and Infinity, which JSON parsers accept and metrics cannot use."""
+
+    model_config = {"allow_inf_nan": False}
+
+
+class ClassifierMetricRequest(_FiniteModel):
     """AUC / Gini / KS all derive from the same (y_true, y_score) inputs."""
 
     y_true: list[int] = Field(..., min_length=2, max_length=_MAX_METRIC_ARRAY_LENGTH)
@@ -40,7 +46,7 @@ class ClassifierMetricRequest(BaseModel):
         return self
 
 
-class BacktestMetricRequest(BaseModel):
+class BacktestMetricRequest(_FiniteModel):
     y_true: list[int] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
     y_pred_proba: list[float] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
 
@@ -51,7 +57,7 @@ class BacktestMetricRequest(BaseModel):
         return self
 
 
-class PsiMetricRequest(BaseModel):
+class PsiMetricRequest(_FiniteModel):
     expected: list[float] = Field(..., min_length=10, max_length=_MAX_METRIC_ARRAY_LENGTH)
     actual: list[float] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
     bins: int = Field(default=10, ge=2, le=50)
@@ -70,8 +76,8 @@ class MetricOut(BaseModel):
 
 class DriftThresholdSet(BaseModel):
     metric_type: MetricType
-    threshold: float
-    rationale: str = Field(..., min_length=1, description="Required: no silent/undocumented thresholds")
+    threshold: float = Field(..., ge=0, le=10)
+    rationale: str = Field(..., min_length=1, max_length=2000, description="Required: no silent/undocumented thresholds")
 
 
 class DriftThresholdOut(BaseModel):

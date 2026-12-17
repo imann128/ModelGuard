@@ -9,7 +9,7 @@ FR8: findings tracker. Two entry points for a finding:
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,8 @@ from app.models.enums import FindingStatus, RoleName
 from app.models.finding import Finding
 from app.models.model import ModelRecord
 from app.models.user import User
-from app.schemas.finding import FindingCreate, FindingOut, FindingStatusUpdate
+from app.api.pagination import Pagination, pagination_params
+from app.schemas.finding import FindingCreate, FindingOut, FindingStatusUpdate, FindingWithModelOut
 from app.services.audit import write_audit_log
 
 router = APIRouter(tags=["findings"])
@@ -39,6 +40,8 @@ def create_finding(
         raise HTTPException(status_code=404, detail="Model not found")
     if not payload.description.strip():
         raise HTTPException(status_code=422, detail="Finding requires a non-empty description")
+    if db.get(User, payload.assigned_to) is None:
+        raise HTTPException(status_code=422, detail="Assignee does not exist")
 
     finding = Finding(
         model_id=model_id,
@@ -69,6 +72,41 @@ def list_findings(
     return list(db.scalars(select(Finding).where(Finding.model_id == model_id)))
 
 
+@router.get("/api/findings", response_model=list[FindingWithModelOut])
+def list_all_findings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    page: Pagination = Depends(pagination_params),
+    status_filter: FindingStatus | None = Query(default=None, alias="status"),
+    model_id: uuid.UUID | None = Query(default=None),
+    mine: bool = Query(default=False, description="Only findings assigned to or created by the caller."),
+):
+    """Findings tracker page: every finding across the portfolio, soonest
+    due first (no due date last). One joined query returns the model and
+    assignee names the table needs."""
+    stmt = (
+        select(Finding, ModelRecord.name, User.name)
+        .join(ModelRecord, ModelRecord.id == Finding.model_id)
+        .join(User, User.id == Finding.assigned_to)
+    )
+    if status_filter is not None:
+        stmt = stmt.where(Finding.status == status_filter)
+    if model_id is not None:
+        stmt = stmt.where(Finding.model_id == model_id)
+    if mine:
+        stmt = stmt.where((Finding.assigned_to == current_user.id) | (Finding.created_by == current_user.id))
+    stmt = stmt.order_by(Finding.due_date.asc().nulls_last(), Finding.created_at.desc())
+    stmt = stmt.limit(page.limit).offset(page.offset)
+
+    rows = []
+    for finding, model_name, assignee_name in db.execute(stmt):
+        out = FindingWithModelOut.model_validate(
+            {**FindingOut.model_validate(finding).model_dump(), "model_name": model_name, "assignee_name": assignee_name}
+        )
+        rows.append(out)
+    return rows
+
+
 @router.patch("/api/findings/{finding_id}/status", response_model=FindingOut)
 def update_finding_status(
     finding_id: uuid.UUID,
@@ -77,11 +115,9 @@ def update_finding_status(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Permission rule (not in the SRS verbatim, made explicit here rather than
-    left ambiguous): the assignee (usually the Model Owner responding) or the
-    finding's creator (usually the Validator, closing it out) may change its
-    status. Anyone else gets 403: this is a judgment call, flagged rather
-    than silently assumed.
+    The assignee or the creator may move a finding between Open and In
+    remediation. Only the creator may resolve or reopen it, so an owner cannot
+    close a finding raised against their own model.
     """
     finding = db.get(Finding, finding_id)
     if finding is None:
@@ -93,9 +129,12 @@ def update_finding_status(
         )
 
     old_status = finding.status
+    closing_or_reopening = FindingStatus.RESOLVED in (old_status, payload.status)
+    if closing_or_reopening and current_user.id != finding.created_by:
+        raise HTTPException(status_code=403, detail="Only whoever raised the finding can resolve or reopen it")
+
     finding.status = payload.status
-    if payload.status == FindingStatus.RESOLVED:
-        finding.resolved_at = datetime.now(timezone.utc)
+    finding.resolved_at = datetime.now(timezone.utc) if payload.status == FindingStatus.RESOLVED else None
 
     write_audit_log(
         db, actor_id=current_user.id, action="update_finding_status",

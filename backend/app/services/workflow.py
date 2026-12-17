@@ -8,8 +8,6 @@ file. That constraint is what keeps FR4 an actual state machine instead of
 "a status string with scattered if-statements" (Section 3's explicit
 warning).
 """
-import uuid
-
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -76,6 +74,8 @@ def raise_challenge(
         raise IllegalTransitionError(f"Model is in {model.status.value}, not under review")
     if actor.id != model.assigned_validator_id:
         raise IllegalTransitionError("Only the validator assigned to this model can challenge it")
+    if not actor.has_role(RoleName.VALIDATOR):
+        raise IllegalTransitionError("You no longer hold the Validator role")
     if not reason.strip():
         raise IllegalTransitionError("A challenge requires a non-empty reason")
 
@@ -130,6 +130,8 @@ def sign_off(db: Session, model: ModelRecord, actor: User, note: str = "") -> Mo
         )
     if not actor.has_role(RoleName.MRM_COMMITTEE):
         raise IllegalTransitionError("Only MRM Committee can execute sign-off")
+    if actor.id == model.owner_id:
+        raise IllegalTransitionError("Conflict of interest: a model's owner cannot sign it off")
 
     _record_transition(db, model, actor, WorkflowState.UNDER_REVIEW, WorkflowState.SIGN_OFF, note)
     db.commit()

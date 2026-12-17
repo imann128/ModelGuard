@@ -3,25 +3,30 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from app.api.routes import admin, auth, documents, findings, metrics, models, notifications, regulatory, reports, workflow
+from app.api.routes import (
+    admin,
+    audit,
+    auth,
+    contact,
+    documents,
+    findings,
+    metrics,
+    models,
+    notifications,
+    regulatory,
+    reports,
+    users,
+    workflow,
+)
 from app.core.config import settings
 
 app = FastAPI(title="ModelGuard API", version="0.1.0")
 
-# NFR hardening: explicit allowlist rather than "*". In dev this defaults to
-# the Vite dev server origin (see Settings.cors_allowed_origins); a real
-# deployment sets CORS_ALLOWED_ORIGINS in its environment to its actual
-# frontend origin(s) -- no MODELGUARD_ prefix: Settings has no
-# env_prefix configured, so pydantic-settings matches env vars directly
-# against field names (docker-compose.yml's `backend` service is the
-# concrete example). allow_credentials=True because the frontend
-# could move to cookie-based auth later, which is harmless with a real
-# allowlist but would be a real vulnerability paired with
-# allow_origins=["*"], which is exactly why that combination is avoided here.
+# Explicit CORS allowlist, never "*". Set CORS_ALLOWED_ORIGINS to the frontend origin(s).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins_list,
-    allow_credentials=True,
+    allow_credentials=False,  # auth is a bearer header, never a cookie
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -72,6 +77,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"  # API data must not sit in caches
 
         is_secure = (
             request.url.scheme == "https"
@@ -96,6 +102,9 @@ app.include_router(regulatory.router)
 app.include_router(notifications.router)
 app.include_router(admin.router)
 app.include_router(reports.router)
+app.include_router(audit.router)
+app.include_router(users.router)
+app.include_router(contact.router)
 
 
 @app.get("/api/health")

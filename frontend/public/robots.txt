@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /models
+Disallow: /findings
+Disallow: /reports
+Disallow: /audit-log
+Disallow: /admin

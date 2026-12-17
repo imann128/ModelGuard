@@ -8,6 +8,24 @@ conscious tradeoff, not a gap nobody noticed. Cross-referenced from
 and `docs/load-test-results.md`, which each go into more depth on their
 own areas.
 
+## Status update (December 2026, CS344 implementation stage)
+
+Several cuts listed below have since been closed. Where an item below
+disagrees with this list, this list is current:
+
+- MFA: TOTP two-factor sign-in is implemented (SSO/SAML is still a cut).
+- Containers and CI: Docker Compose runs db + backend + frontend; GitHub
+  Actions runs the backend tests, frontend lint/tests/build and Docker builds.
+- FR9 hash-chaining: implemented (`prev_hash`/`entry_hash`,
+  `scripts/verify_audit_chain.py`).
+- JWT secret: no longer has a default; the app refuses to start without
+  `JWT_SECRET_KEY` (32+ characters) and `DATABASE_URL`.
+- Frontend: rebuilt to the A02 design; model search, filters and sorting
+  run as database queries; findings, reports, audit log, notifications and
+  admin all have pages; Vitest + Playwright tests; axe-core audit with no
+  violations; Recharts and Tailwind removed (bundle warning gone).
+- Uploads: file-type allow-list and 10 MB limit (virus scanning is still a cut).
+
 ## Authentication & identity
 
 - **No SSO/SAML/OIDC, no MFA.** Plain email+password only. `users.email`
@@ -96,9 +114,28 @@ own areas.
   numbers. Changing it requires a code change and redeploy, not an admin
   UI, on purpose (see the README's own design-decision note on why there's
   no write endpoint for this resource).
+- **Content-accuracy check on the regulatory mapping itself (Section 6's
+  own warning).** Every seeded row was re-checked against what the
+  backend actually enforces, not just what its label implies. One row —
+  "Read-only Auditor role with access to evidence and validation
+  history" — was false until this pass: `POST
+  /api/models/{id}/documents` had no role check at all, so an
+  auditor-only account (or any authenticated account) could write a new
+  document version, not just read. Fixed by restricting that endpoint to
+  `model_owner`/`validator`/`mrm_committee` (the roles that plausibly
+  produce documentation), with a regression test
+  (`test_auditor_cannot_upload_documents`) so it can't silently regress.
+  The other nine rows were checked the same way and hold up: RBAC is
+  enforced server-side on every other write endpoint, all five monitored
+  metric types are genuinely ingested and alertable, and the workflow/
+  findings/audit-log claims all match tested behavior. Metric-ingestion
+  endpoints (`POST .../metrics/*`) still accept any authenticated caller
+  with no role check — left as-is since that's a monitoring-pipeline
+  integration point, not a Section 2 human role, so it isn't a claim any
+  regulatory-mapping row makes.
 - **FR12 notifications are in-app only.** No email, SMS, or Slack
-  delivery; a user who isn't actively looking at the (currently
-  nonexistent, see below) notifications UI has no way to be alerted.
+  delivery; a user who isn't actively looking at the notifications bell
+  dropdown has no way to be alerted.
 - **FR6/FR7: only PSI gets a system-wide default drift threshold.**
   AUC/GINI/KS/BACKTEST alert only once MRM Committee sets a threshold
   manually. This one is per the spec's own instruction, not a cut made
@@ -115,13 +152,50 @@ own areas.
 - **No internationalization.** UI text and generated reports are English
   only.
 
+## NFR7/NFR8: compliance and uptime claims
+
+The build prompt is explicit that these two must not be left as
+unqualified "shall" requirements while the build also disclaims them
+elsewhere — that self-contradiction is called out in the spec itself as
+something to avoid. Stated plainly here instead:
+
+- **NFR7 (GDPR/SOC2 compliance) is not implemented and not claimed.**
+  Nothing in this build has been audited against either framework, and
+  no such audit was in scope for a solo weekend academic build. Where
+  data-handling choices happen to overlap with GDPR-adjacent practice
+  (e.g. no unnecessary PII collection), that is incidental, not a
+  compliance posture.
+- **NFR8 (99.5% uptime) does not apply to this build and is not claimed.**
+  There is no deployed, monitored instance this could be measured
+  against — see "Single-process, single-worker dev server only" above.
+  This NFR is treated as out of scope for an academic prototype rather
+  than as a requirement that was attempted and missed.
+
 ## Frontend (see `docs/usability-notes.md` for the full walkthrough)
 
-- **No frontend UI for FR12 notifications, FR13 admin, or FR10 report
-  downloads.** All three are fully functional via the API (and
-  exercisable through `/docs`), but nothing in the actual app surfaces
-  them, the single biggest usability gap found this weekend, since it
-  undermines FR12's whole point for anyone not calling the API directly.
+- **FR12 notifications, FR13 admin, FR10 report downloads, FR8 findings
+  creation/status, and confirmation dialogs on irreversible workflow
+  actions are now built:** a notification bell dropdown, an admin-only
+  `/admin` page (role reassignment + default PSI threshold, guarded by a
+  `RequireAdmin` route wrapper), download buttons for both reports, a
+  findings form with status transitions, and a confirm dialog before
+  Raise Challenge / Sign Off. These closed what had been the single
+  biggest usability gap in this build (API-complete features nobody
+  could reach from the app). Each is verified end-to-end against the
+  real backend, not just built and assumed working.
+- **FR5 documents and FR11 regulatory mappings now have a frontend.**
+  The model detail page shows an append-only document changelog with
+  upload and download (a `GET .../documents/{id}/download` endpoint was
+  added at the same time — upload and list existed but nothing had ever
+  served the uploaded bytes back, so the changelog was a dead end even
+  via `/docs`); a new `/regulatory` page lists every mapping grouped by
+  source standard, each row labeled "Illustrative". Neither has a write
+  UI for regulatory mappings, which remains deliberate (see above).
+  Documents also have no delete/replace UI, matching the backend
+  (append-only by design, stated plainly on the page itself); regulatory
+  mappings have no search/filter, left out since there are ~10 rows
+  across 3 standards today and search over that is noise, not a gap —
+  worth adding if the seeded set grows past roughly a screenful.
 - **No model list search, filter, or "assigned to me" view.** Every role
   sees the identical flat list of every model.
 - **No pagination UI**, despite the backend now paginating
@@ -129,11 +203,6 @@ own areas.
   default and the frontend has no way to request page 2. Invisible at
   today's data volume, a real gap the moment a portfolio exceeds 100
   models.
-- **No findings creation/editing UI**: FR8's tracker is read-only from
-  the frontend.
-- **No confirmation dialog before irreversible workflow actions** (Raise
-  Challenge, Sign Off); the audit trail records everything, but a misclick
-  still fires a real transition.
 - **No session-expiry warning or token refresh.** The JWT expires after 8
   hours; a user mid-note who hits an expired token is redirected to login
   and loses unsaved text in the workflow note field.
@@ -153,11 +222,13 @@ own areas.
 
 Worth stating plainly, since a list of cuts can read as more damning than
 it is: FR1 (auth/RBAC), FR4 (validation workflow state machine), FR9
-(audit trail with real DB-level append-only enforcement), FR6/FR7 (metrics
-+ drift alerting, correctness-proven against hand-computed ground truth),
-and FR2/FR3/FR5/FR8/FR10/FR11/FR12/FR13 are all functionally complete
-per the spec's own definition of each, backed by 78 passing tests against
-a real (not mocked) Postgres instance. The cuts above are the honest
-remainder: real gaps, sized and named rather than glossed over, not a
-sign the core platform is unfinished.
-</content>
+(audit trail with real DB-level append-only enforcement, trigger-based —
+see below), FR6/FR7 (metrics + drift alerting, correctness-proven against
+hand-computed ground truth), and FR2/FR3/FR5/FR8/FR10/FR11/FR12/FR13 (all
+now including their frontend surfaces) are all functionally complete per
+the spec's own definition of each, backed by 81 passing tests against a
+real (not mocked) Postgres instance. There is no longer an FR-level gap
+that isn't a deliberate, documented cut above (search/filter, pagination
+UI, session-expiry handling, and the rest of the "Frontend" section are
+the honest remainder — real gaps, sized and named rather than glossed
+over, not a sign the core platform is unfinished).

@@ -26,7 +26,7 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: modelguard
-          POSTGRES_PASSWORD: modelguard_dev_password
+          POSTGRES_PASSWORD: ci_ephemeral_password
           POSTGRES_DB: modelguard
         ports:
           - 5432:5432
@@ -41,7 +41,10 @@ jobs:
       # contributor's machine) to match this service container's actual
       # port. No MODELGUARD_ prefix: Settings has no env_prefix, so
       # pydantic-settings matches env vars directly against field names.
-      DATABASE_URL: postgresql+psycopg://modelguard:modelguard_dev_password@localhost:5432/modelguard
+      # Throwaway values for a database that only exists inside this CI run;
+      # not real secrets. Real deployments set these in the host's env.
+      DATABASE_URL: postgresql+psycopg://modelguard:ci_ephemeral_password@localhost:5432/modelguard
+      JWT_SECRET_KEY: ci-ephemeral-jwt-key-not-used-anywhere-else-${{ github.run_id }}
     defaults:
       run:
         working-directory: backend

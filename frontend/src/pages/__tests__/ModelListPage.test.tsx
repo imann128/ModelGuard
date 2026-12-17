@@ -59,9 +59,9 @@ const MODELS: ModelRecord[] = [
   },
 ];
 
-function renderModelList() {
+function renderModelList(path = "/models") {
   return render(
-    <MemoryRouter initialEntries={["/models"]}>
+    <MemoryRouter initialEntries={[path]}>
       <AuthProvider>
         <ModelListPage />
       </AuthProvider>
@@ -69,110 +69,81 @@ function renderModelList() {
   );
 }
 
-describe("ModelListPage filtering", () => {
+// Search, filter and sort now run in the database (GET /api/models?q=&status=
+// &tier=&sort=&order=), so these tests check that the page sends the right
+// query parameters and renders what the server returns, rather than
+// re-implementing the filtering in the browser.
+describe("ModelListPage", () => {
   beforeEach(() => {
     vi.mocked(api.get).mockReset();
     localStorage.clear();
-    // AuthProvider only calls GET /auth/me when a token already exists;
-    // with none set, it resolves loading=false without a network call, so
-    // the only api.get this page itself makes is GET /models.
-    vi.mocked(api.get).mockImplementation((url: string) => {
-      if (url === "/models") return Promise.resolve({ data: MODELS });
+    vi.mocked(api.get).mockImplementation((url: string, config?: { params?: unknown }) => {
+      const params = (config?.params ?? {}) as Record<string, unknown>;
+      if (url === "/models") {
+        const q = String(params.q ?? "").toLowerCase();
+        const status = params.status;
+        const data = MODELS.filter(
+          (m) => (!q || `${m.name} ${m.purpose}`.toLowerCase().includes(q)) && (!status || m.status === status),
+        );
+        return Promise.resolve({ data });
+      }
+      if (url === "/models/summary") return Promise.resolve({ data: [] });
+      if (url === "/users") return Promise.resolve({ data: [{ id: "o1", name: "Sara Khan", roles: ["model_owner"] }] });
       return Promise.reject(new Error(`unexpected GET ${url}`));
     });
   });
 
-  it("shows every model with no filters applied", async () => {
+  it("shows every model returned by the API, with owner names", async () => {
     renderModelList();
     expect(await screen.findByText("Credit Scoring Model")).toBeInTheDocument();
     expect(screen.getByText("Fraud Detection Model")).toBeInTheDocument();
     expect(screen.getByText("Churn Prediction Model")).toBeInTheDocument();
+    expect(await screen.findAllByText("Sara Khan")).toHaveLength(3);
+    expect(screen.getByText("3 models")).toBeInTheDocument();
   });
 
-  it("filters by free-text search across name and purpose", async () => {
+  it("sends the typed search to the server as ?q= (debounced)", async () => {
     const user = userEvent.setup();
     renderModelList();
     await screen.findByText("Credit Scoring Model");
 
-    await user.type(screen.getByLabelText("Search models"), "fraud");
+    await user.type(screen.getByLabelText("Search by name, purpose or owner"), "churn");
 
-    expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument();
-    expect(screen.getByText("Fraud Detection Model")).toBeInTheDocument();
-    expect(screen.queryByText("Churn Prediction Model")).not.toBeInTheDocument();
-    expect(screen.getByText("Showing 1 of 3")).toBeInTheDocument();
-  });
-
-  it("search matches on purpose text, not just the model name", async () => {
-    const user = userEvent.setup();
-    renderModelList();
-    await screen.findByText("Credit Scoring Model");
-
-    // "churn" appears in Churn Prediction Model's purpose text but not its
-    // name -- this is the case that would break first if search regressed
-    // to name-only matching.
-    await user.type(screen.getByLabelText("Search models"), "churn");
-
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/models", expect.objectContaining({ params: expect.objectContaining({ q: "churn" }) })),
+    );
+    await waitFor(() => expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument());
     expect(screen.getByText("Churn Prediction Model")).toBeInTheDocument();
-    expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument();
   });
 
-  it("filters by workflow status", async () => {
+  it("sends the status filter to the server", async () => {
     const user = userEvent.setup();
     renderModelList();
     await screen.findByText("Credit Scoring Model");
 
     await user.selectOptions(screen.getByLabelText("Filter by status"), "sign_off");
 
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/models", expect.objectContaining({ params: expect.objectContaining({ status: "sign_off" }) })),
+    );
+    await waitFor(() => expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument());
     expect(screen.getByText("Fraud Detection Model")).toBeInTheDocument();
-    expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument();
-    expect(screen.queryByText("Churn Prediction Model")).not.toBeInTheDocument();
   });
 
-  it("filters by tier", async () => {
-    const user = userEvent.setup();
-    renderModelList();
-    await screen.findByText("Credit Scoring Model");
-
-    await user.selectOptions(screen.getByLabelText("Filter by tier"), "tier_2");
-
-    expect(screen.getByText("Fraud Detection Model")).toBeInTheDocument();
-    expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument();
-    expect(screen.queryByText("Churn Prediction Model")).not.toBeInTheDocument();
+  it("reads filters from the URL so links like /models?status=challenge work", async () => {
+    renderModelList("/models?status=challenge");
+    expect(await screen.findByText("Churn Prediction Model")).toBeInTheDocument();
+    expect(screen.queryByText("Fraud Detection Model")).not.toBeInTheDocument();
   });
 
-  it("combines search and filters (AND, not OR)", async () => {
-    const user = userEvent.setup();
-    renderModelList();
-    await screen.findByText("Credit Scoring Model");
-
-    await user.selectOptions(screen.getByLabelText("Filter by tier"), "tier_1");
-    await user.type(screen.getByLabelText("Search models"), "churn");
-
-    // tier_1 alone would match Credit Scoring + Churn Prediction; adding
-    // the "churn" search must narrow that further to just one, not widen
-    // it back out.
-    expect(screen.getByText("Churn Prediction Model")).toBeInTheDocument();
-    expect(screen.queryByText("Credit Scoring Model")).not.toBeInTheDocument();
-    expect(screen.getByText("Showing 1 of 3")).toBeInTheDocument();
-  });
-
-  it("shows a no-match state and clears back to the full list", async () => {
-    const user = userEvent.setup();
-    renderModelList();
-    await screen.findByText("Credit Scoring Model");
-
-    await user.type(screen.getByLabelText("Search models"), "nonexistent model xyz");
+  it("shows an empty state when nothing matches", async () => {
+    renderModelList("/models?q=nothing-matches-this");
     expect(await screen.findByText("No models match these filters.")).toBeInTheDocument();
+  });
 
-    // Two "Clear filters" buttons render at once here: the filter bar's
-    // own (shown whenever any filter is active) and the empty-state
-    // card's (shown whenever the filters produce zero matches) -- either
-    // one clears the same state, so click whichever comes first.
-    const clearButtons = screen.getAllByRole("button", { name: /clear filters/i });
-    await user.click(clearButtons[0]);
-
-    await waitFor(() => expect(screen.getByText("Credit Scoring Model")).toBeInTheDocument());
-    expect(screen.getByText("Fraud Detection Model")).toBeInTheDocument();
-    expect(screen.getByText("Churn Prediction Model")).toBeInTheDocument();
+  it("disables registration for users without the Model Owner role", async () => {
+    renderModelList();
+    await screen.findByText("Credit Scoring Model");
+    expect(screen.getByRole("button", { name: /register model/i })).toBeDisabled();
   });
 });
