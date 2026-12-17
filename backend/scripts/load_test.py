@@ -19,6 +19,7 @@ Usage:
 Requires the dev server running at 127.0.0.1:8000 (uvicorn app.main:app)
 and the seeded admin user (scripts/seed_admin.py).
 """
+import os
 import statistics
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -27,7 +28,7 @@ import httpx
 
 BASE = "http://127.0.0.1:8000/api"
 ADMIN_EMAIL = "admin@modelguard.example"
-ADMIN_PASSWORD = "AdminPass123!"
+ADMIN_PASSWORD = os.environ["SEED_ADMIN_PASSWORD"]
 
 
 def get_admin_token(client: httpx.Client) -> str:

@@ -1,7 +1,7 @@
 """
 Password hashing and JWT issuance/verification.
 
-Deliberately uses well-supported libraries (passlib + python-jose) rather than
+Deliberately uses well-supported libraries (passlib + PyJWT) rather than
 hand-rolled crypto or session handling. Section 7 explicitly flags hand-rolled
 auth as a "looks done but is subtly wrong" risk that is a solved problem and
 not worth re-solving here.
@@ -9,7 +9,7 @@ not worth re-solving here.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 
 from app.core.config import settings
@@ -37,8 +37,13 @@ def create_access_token(subject: str, extra_claims: dict[str, Any] | None = None
 
 def decode_access_token(token: str) -> dict[str, Any] | None:
     try:
-        return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-    except JWTError:
+        return jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.InvalidTokenError:
         return None
 
 
@@ -51,10 +56,8 @@ def create_mfa_pending_token(subject: str) -> str:
     fixed 5-minute expiry independent of the configured session length --
     a stolen pending-token has a narrow window and can only ever be
     exchanged at POST /api/auth/mfa/verify, never used as a bearer token
-    elsewhere (app/api/deps.py's get_current_user rejects it: no "purpose"
-    claim check there means a token missing an expected shape still decodes,
-    so the route handler itself must check `purpose` -- see
-    app/api/routes/auth.py)."""
+    elsewhere: get_current_user (app/api/deps.py) rejects any token that
+    carries a `purpose` claim."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=5)
     to_encode: dict[str, Any] = {"sub": subject, "exp": expire, "purpose": "mfa"}
     return jwt.encode(to_encode, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)

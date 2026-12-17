@@ -75,7 +75,7 @@ def _canonical_entry_json(
         # round-tripping through Postgres, which truncates to microseconds
         # but is otherwise exact) means this never drifts between write and
         # verify time for a row that hasn't been tampered with.
-        "created_at": created_at.isoformat(),
+        "created_at": created_at.astimezone(timezone.utc).isoformat(),
     }
     return json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str)
 

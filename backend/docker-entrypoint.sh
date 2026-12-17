@@ -16,5 +16,17 @@ python -m scripts.apply_append_only
 echo "Ensuring a bootstrap admin exists..."
 python -m scripts.seed_admin
 
+echo "Seeding the read-only regulatory reference table..."
+python -m scripts.seed_regulatory_mappings
+
+# Demo accounts and sample models, only when a demo password is configured
+# (SEED_DEMO_PASSWORD in .env or the host's environment). Idempotent.
+if [ -n "${SEED_DEMO_PASSWORD:-}" ]; then
+  echo "Seeding demo team and portfolio..."
+  # Optional sample data: a problem here (for example a password that is too
+  # short) is reported but must not stop the API from starting.
+  python -m scripts.seed_demo_team || echo "WARNING: demo data was not seeded (see the message above). The API will start without it."
+fi
+
 echo "Starting API server..."
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips="*"

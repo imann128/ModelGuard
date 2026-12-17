@@ -41,6 +41,8 @@ from app.services.audit import write_audit_log
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+_DUMMY_HASH = hash_password("no-such-account")
+
 
 def _enforce_login_rate_limit(request: Request, db: Session = Depends(get_db)) -> None:
     """Keyed by client IP, not email. An attacker rotating through emails
@@ -77,8 +79,23 @@ def _enforce_mfa_rate_limit(db: Session, user_id) -> None:
 
 @router.post("/login", response_model=LoginResponse, dependencies=[Depends(_enforce_login_rate_limit)])
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    # Second limit keyed by account: the client IP comes from X-Forwarded-For
+    # behind a proxy and can be forged to dodge the per-IP limit above.
+    if not check_rate_limit(
+        db,
+        f"login:{payload.email.lower()}",
+        settings.login_rate_limit_max_attempts,
+        settings.login_rate_limit_window_seconds,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Try again in a minute.",
+        )
+
     user = db.scalar(select(User).where(User.email == payload.email))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    # Always run one bcrypt check, so response time does not reveal which emails exist.
+    password_ok = verify_password(payload.password, user.password_hash if user else _DUMMY_HASH)
+    if user is None or not password_ok:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
@@ -112,7 +129,9 @@ def mfa_verify(payload: MfaVerifyRequest, db: Session = Depends(get_db)):
     try:
         user_id = uuid.UUID(claims["sub"])
     except ValueError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired MFA session")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired MFA session"
+        ) from None
 
     user = db.get(User, user_id)
     if user is None or not user.is_active or not user.totp_enabled:
@@ -151,6 +170,12 @@ def mfa_enroll(current_user: User = Depends(get_current_user), db: Session = Dep
     secret (scanned the QR / saved it), so a browser tab closed mid-setup
     can never leave the account requiring a code nobody has. Calling this
     again before confirming simply replaces the pending secret/codes."""
+    # Re-enrolling would replace the second factor using only a session token.
+    if current_user.totp_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="MFA is already enabled. Turn it off first."
+        )
+
     secret = generate_totp_secret()
     codes = generate_recovery_codes()
 
@@ -202,12 +227,13 @@ def mfa_disable(
     account with nothing but that session, since that would turn "steal
     one access token" into "permanently downgrade this account's
     security"."""
+    # Before the password check, so a stolen session cannot guess the password freely.
+    _enforce_mfa_rate_limit(db, current_user.id)
+
     if not verify_password(payload.password, current_user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
     if not current_user.totp_enabled:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA is not enabled")
-
-    _enforce_mfa_rate_limit(db, current_user.id)
 
     code = payload.code.strip()
     if not verify_totp_code(current_user.totp_secret, code):
@@ -250,7 +276,7 @@ def create_user(
     db.add(user)
     db.flush()
 
-    for role_name in payload.roles:
+    for role_name in set(payload.roles):
         role = db.scalar(select(Role).where(Role.name == role_name))
         if role is None:
             role = Role(name=role_name)

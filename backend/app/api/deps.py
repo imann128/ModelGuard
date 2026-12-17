@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.enums import RoleName
+from app.models.model import ModelRecord
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -44,12 +45,20 @@ def get_current_user(
     try:
         user_id = uuid.UUID(payload["sub"])
     except ValueError:
-        raise credentials_error
+        raise credentials_error from None
 
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise credentials_error
     return user
+
+
+def ensure_can_write_model(model: ModelRecord, user: User) -> None:
+    """A user whose only writing role is Model Owner may add data to their own models only."""
+    if model.owner_id == user.id:
+        return
+    if not (user.has_role(RoleName.VALIDATOR) or user.has_role(RoleName.MRM_COMMITTEE)):
+        raise HTTPException(status_code=403, detail="Model Owners can only change their own models")
 
 
 def require_roles(*allowed: RoleName):
