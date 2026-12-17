@@ -11,3 +11,5 @@ backend/storage/
 frontend/dist/
 
 .write_test.tmp
+
+_to_delete/

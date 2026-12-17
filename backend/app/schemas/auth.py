@@ -1,15 +1,25 @@
 import uuid
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Annotated
+
+from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator
 
 from app.models.enums import RoleName
 
 
 class UserCreate(BaseModel):
-    name: str
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=255)]
     email: EmailStr
-    password: str
+    password: Annotated[str, StringConstraints(min_length=8, max_length=128)]
     roles: list[RoleName] = []
+
+    @field_validator("password")
+    @classmethod
+    def _within_bcrypt_limit(cls, v: str) -> str:
+        # bcrypt silently ignores everything after 72 bytes.
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
+        return v
 
 
 class UserOut(BaseModel):
@@ -35,7 +45,7 @@ class UserOut(BaseModel):
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: Annotated[str, StringConstraints(max_length=128)]
 
 
 class TokenResponse(BaseModel):
@@ -81,3 +91,19 @@ class MfaVerifyRequest(BaseModel):
 class MfaDisableRequest(BaseModel):
     password: str
     code: str
+
+
+class UserDirectoryOut(BaseModel):
+    """What any signed-in user may see about colleagues: enough to show
+    "Owner: Sara Khan" instead of a UUID. No email, no MFA state."""
+
+    id: uuid.UUID
+    name: str
+    roles: list[RoleName]
+
+    model_config = {"from_attributes": True}
+
+    @field_validator("roles", mode="before")
+    @classmethod
+    def _extract_role_names(cls, v):
+        return [r.name if hasattr(r, "name") else r for r in v]

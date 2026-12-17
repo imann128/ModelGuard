@@ -48,12 +48,15 @@ def set_user_roles(
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
 
+    if user_id == admin.id and RoleName.ADMIN not in payload.roles:
+        raise HTTPException(status_code=409, detail="You cannot remove your own Admin role")
+
     old_roles = sorted(r.name.value for r in user.roles)
 
     # Remove existing role links, then add the requested set.
     db.query(UserRole).filter(UserRole.user_id == user_id).delete()
     db.flush()
-    for role_name in payload.roles:
+    for role_name in set(payload.roles):
         role = db.scalar(select(Role).where(Role.name == role_name))
         if role is None:
             role = Role(name=role_name)
