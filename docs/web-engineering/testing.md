@@ -1,7 +1,6 @@
 # Testing
 
-Final Presentation, part E. Three layers of tests, all run on
-17 December 2026 against the current code:
+Three layers of tests, all run on 17 December 2026 against the current code:
 
 | Layer | Tool | Tests | Result | How to run |
 |---|---|---|---|---|

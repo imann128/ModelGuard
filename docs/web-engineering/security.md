@@ -1,10 +1,5 @@
 # Security
 
-Final Presentation, part C. Each measure below names the threat it
-addresses, how it works, where it lives in the code, and the automated
-test that proves it. Every listed test passes in the current suite (see
-`testing.md`).
-
 ## Measures applied
 
 | # | Measure | Threat it addresses | How it works | Code | Proof |
@@ -22,7 +17,7 @@ test that proves it. Every listed test passes in the current suite (see
 | 11 | **Secrets kept out of the repository** | Keys or passwords leaking through GitHub | The database URL, JWT key and seed passwords come only from environment variables or a git-ignored `.env`. The app refuses to start with a JWT key shorter than 32 characters or still set to the example placeholder | `backend/app/core/config.py`, `.env.example` files | Checked by reading the repository: no real secret is committed |
 | 12 | **Security headers, HTTPS and CORS** | Clickjacking, MIME sniffing, cached sensitive data, other websites calling the API | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on every API response; HSTS when served over HTTPS (Render). CORS only allows the configured front-end origin | `backend/app/main.py` | `test_security_headers_present_on_every_response`, HSTS and CORS tests in `test_nfr_hardening.py` |
 
-## Known limits (stated honestly)
+## Known limits 
 
 - The JWT is kept in `localStorage`. A successful XSS attack could read it;
   the CSP and React's escaping are what stand in the way. An `httpOnly`
