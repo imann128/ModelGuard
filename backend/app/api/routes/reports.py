@@ -15,16 +15,6 @@ from app.services.reports import generate_model_audit_package_pdf, generate_port
 router = APIRouter(tags=["reports"])
 
 
-def _safe_filename_part(name: str) -> str:
-    """Model names are free text. Putting one straight into the
-    Content-Disposition header breaks the download when it contains a
-    double quote, a slash or non-ASCII characters (HTTP headers are
-    latin-1, so e.g. an Urdu or accented name raised an encoding error).
-    Keep only letters, digits, dot, dash and underscore."""
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
-    return cleaned or "model"
-
-
 @router.get("/api/models/{model_id}/reports/audit-package")
 def get_model_audit_package(
     model_id: uuid.UUID,
@@ -36,13 +26,13 @@ def get_model_audit_package(
         raise HTTPException(status_code=404, detail="Model not found")
 
     pdf_bytes = generate_model_audit_package_pdf(db, model)
-    filename = f"modelguard-audit-package-{_safe_filename_part(model.name)}.pdf"
-    # FR9/FR10: an export is a read of sensitive records, so it is logged
-    # like any write. The Reports page's "Recent exports" list reads these
-    # entries back (GET /api/audit-log?category=report matches export_*).
+    # Model names are user input: keep only safe characters so a name with
+    # quotes or line breaks cannot break out of the Content-Disposition header.
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model.name).strip("_") or "model"
+    filename = f"modelguard-audit-package-{safe_name}.pdf"
+    # "Every export is logged" (Reports page): who pulled which evidence, when.
     write_audit_log(
-        db, actor_id=current_user.id, action="export_audit_package",
-        target_type="model", target_id=model.id,
+        db, actor_id=current_user.id, action="export_audit_package", target_type="model", target_id=model.id
     )
     db.commit()
     return Response(
@@ -59,8 +49,7 @@ def get_portfolio_summary(
 ):
     xlsx_bytes = generate_portfolio_summary_xlsx(db)
     write_audit_log(
-        db, actor_id=current_user.id, action="export_portfolio_summary",
-        target_type="report", target_id=None,
+        db, actor_id=current_user.id, action="export_portfolio_summary", target_type="report", target_id=None
     )
     db.commit()
     return Response(

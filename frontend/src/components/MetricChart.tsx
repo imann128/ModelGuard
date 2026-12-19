@@ -41,20 +41,10 @@ export function MetricChart({
   const breach = (v: number) => threshold != null && (higherIsWorse ? v >= threshold : v <= threshold);
   const ticks = [lo, lo + (hi - lo) / 2, hi];
   const latest = points[points.length - 1]!;
-  const breachCount = values.filter(breach).length;
-  // Screen-reader summary. The threshold is formatted the same way as the
-  // values (a raw float like 0.30000000000000004 was read out before), and
-  // the number of breaching readings is announced, since the red markers
-  // that show it visually say nothing to a screen reader.
-  const summary =
-    `${label} over ${points.length} reading${points.length === 1 ? "" : "s"}. Latest ${latest.value.toFixed(3)}` +
-    (threshold != null
-      ? `, threshold ${threshold.toFixed(3)}. ${breachCount} reading${breachCount === 1 ? "" : "s"} at or beyond the threshold.`
-      : ".");
 
   return (
     <div className="chart-box">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} over ${points.length} readings. Latest ${latest.value.toFixed(3)}${threshold != null ? `, threshold ${threshold}` : ""}.`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="rgba(91,0,21,.12)" />

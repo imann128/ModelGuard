@@ -24,7 +24,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.audit import AuditLog
@@ -56,11 +56,6 @@ def generate_model_audit_package_pdf(db: Session, model: ModelRecord) -> bytes:
     styles = getSampleStyleSheet()
     story = []
 
-    # ReportLab's Paragraph parses its text as mini-XML markup, so a model
-    # name such as "Credit <b>Score" or "Model <v2" would raise a parse error
-    # and turn the whole download into a 500. User-entered text is escaped
-    # before it goes into a Paragraph. (Table cells take plain strings and
-    # are not parsed, so they need no escaping.)
     story.append(Paragraph(f"Model Audit Package: {escape(model.name)}", styles["Title"]))
     story.append(
         Paragraph(
@@ -200,20 +195,6 @@ def _make_table(rows: list[list[str]], col_widths: list[float]) -> Table:
     return table
 
 
-def _force_text_cells(ws) -> None:
-    """Spreadsheet formula injection: openpyxl stores any string that starts
-    with "=" as a live formula, so a model (or user) named
-    '=HYPERLINK("http://evil.example","Click")' became a clickable formula in
-    the export, run by whoever opens the file. Every user-entered value is
-    meant as text, so any cell that openpyxl typed as a formula is turned
-    back into a plain string. Excel then shows the text and runs nothing.
-    (Strings starting with +, - or @ are already stored as text by openpyxl.)"""
-    for row in ws.iter_rows():
-        for cell in row:
-            if cell.data_type == "f":
-                cell.data_type = "s"
-
-
 def generate_portfolio_summary_xlsx(db: Session) -> bytes:
     wb = Workbook()
     ws = wb.active
@@ -231,19 +212,19 @@ def generate_portfolio_summary_xlsx(db: Session) -> bytes:
 
     models = list(db.scalars(select(ModelRecord).order_by(ModelRecord.name)))
     for model in models:
-        # COUNT in the database instead of loading every open finding row
-        # into Python just to take len() of the list.
-        open_findings_count = db.scalar(
-            select(func.count())
-            .select_from(Finding)
-            .where(Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED)
+        open_findings_count = len(
+            list(
+                db.scalars(
+                    select(Finding).where(
+                        Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED
+                    )
+                )
+            )
         )
-        # limit(1): only the newest PSI row is needed, not the whole history.
         latest_psi = db.scalar(
             select(Metric)
             .where(Metric.model_id == model.id, Metric.metric_type == MetricType.PSI)
             .order_by(Metric.computed_at.desc())
-            .limit(1)
         )
         ws.append(
             [
@@ -259,7 +240,11 @@ def generate_portfolio_summary_xlsx(db: Session) -> bytes:
             ]
         )
 
-    _force_text_cells(ws)
+    # Names are user input. Store every string as text so "=..." is never run as a formula.
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
 
     for col_idx, header in enumerate(headers, start=1):
         ws.column_dimensions[get_column_letter(col_idx)].width = max(14, len(header) + 2)

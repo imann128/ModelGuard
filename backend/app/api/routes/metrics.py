@@ -5,9 +5,7 @@ recomputes inline, and every stored Metric immediately runs through
 app/services/drift.py's threshold check in the same transaction, so a metric
 is never "written but never checked."
 """
-import math
 import uuid
-from collections.abc import Iterable
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -52,22 +50,6 @@ def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
     return model
 
 
-def _require_finite(field: str, values: Iterable[float]) -> None:
-    """Python's JSON parser accepts the non-standard tokens NaN and
-    Infinity, and a scoring pipeline can easily emit them (a divide-by-zero
-    upstream). One NaN score silently poisons AUC/KS/PSI, and the stored
-    result can't be charted or compared against a threshold.
-
-    This is checked here rather than with pydantic's allow_inf_nan=False:
-    pydantic's 422 echoes the offending input back in the error body, and
-    a NaN can't be serialised into a JSON response, so the "validation
-    error" itself crashed with a 500. This 422 carries only a message."""
-    if not all(math.isfinite(v) for v in values):
-        raise HTTPException(
-            status_code=422, detail=f"{field} must contain only finite numbers (no NaN or Infinity)"
-        )
-
-
 @router.post("/api/models/{model_id}/metrics/classifier", response_model=list[MetricOut], status_code=201)
 def ingest_classifier_metrics(
     model_id: uuid.UUID,
@@ -76,8 +58,7 @@ def ingest_classifier_metrics(
     current_user: User = Depends(_can_ingest),
 ):
     """Computes and stores AUC/GINI/KS from one (y_true, y_score) dataset."""
-    _get_model_or_404(db, model_id)
-    _require_finite("y_score", payload.y_score)
+    _require_ingest_access(db, model_id, current_user)
     computed: dict[MetricType, tuple[float, dict | None]] = {}
 
     try:
@@ -118,8 +99,7 @@ def ingest_backtest_metric(
     db: Session = Depends(get_db),
     current_user: User = Depends(_can_ingest),
 ):
-    _get_model_or_404(db, model_id)
-    _require_finite("y_pred_proba", payload.y_pred_proba)
+    _require_ingest_access(db, model_id, current_user)
     try:
         value = metrics_service.compute_backtest_brier(payload.y_true, payload.y_pred_proba)
     except ValueError as e:
@@ -148,9 +128,7 @@ def ingest_psi_metric(
     db: Session = Depends(get_db),
     current_user: User = Depends(_can_ingest),
 ):
-    _get_model_or_404(db, model_id)
-    _require_finite("expected", payload.expected)
-    _require_finite("actual", payload.actual)
+    _require_ingest_access(db, model_id, current_user)
     try:
         value, details = metrics_service.compute_psi(payload.expected, payload.actual, bins=payload.bins)
     except ValueError as e:
@@ -190,11 +168,7 @@ def list_metrics(
     DESCENDING for the limit/offset window, then reverses back to
     chronological order for the response, which is what every chart/table
     consumer expects. `offset` still pages backward into older history.
-
-    An unknown model is a 404, the same as every other endpoint under
-    /api/models/{model_id}: an empty list would look like "no metrics yet".
     """
-    _get_model_or_404(db, model_id)
     stmt = select(Metric).where(Metric.model_id == model_id)
     if metric_type is not None:
         stmt = stmt.where(Metric.metric_type == metric_type)
@@ -218,7 +192,6 @@ def set_drift_threshold(
     discipline as FR3's tier changes.
     """
     _get_model_or_404(db, model_id)
-    _require_finite("threshold", [payload.threshold])
     existing = db.scalar(
         select(DriftThreshold).where(
             DriftThreshold.model_id == model_id, DriftThreshold.metric_type == payload.metric_type
@@ -255,7 +228,6 @@ def list_drift_thresholds(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _get_model_or_404(db, model_id)
     return list(db.scalars(select(DriftThreshold).where(DriftThreshold.model_id == model_id)))
 
 

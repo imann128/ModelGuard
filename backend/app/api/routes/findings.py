@@ -14,23 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
-from app.api.pagination import Pagination, pagination_params
 from app.db.session import get_db
 from app.models.enums import FindingStatus, RoleName
 from app.models.finding import Finding
 from app.models.model import ModelRecord
 from app.models.user import User
-from app.schemas.finding import FindingCreate, FindingListOut, FindingOut, FindingStatusUpdate
+from app.api.pagination import Pagination, pagination_params
+from app.schemas.finding import FindingCreate, FindingOut, FindingStatusUpdate, FindingWithModelOut
 from app.services.audit import write_audit_log
 
 router = APIRouter(tags=["findings"])
-
-
-def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
-    model = db.get(ModelRecord, model_id)
-    if model is None:
-        raise HTTPException(status_code=404, detail="Model not found")
-    return model
 
 
 @router.post(
@@ -42,12 +35,13 @@ def create_finding(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RoleName.VALIDATOR, RoleName.MRM_COMMITTEE)),
 ):
-    _get_model_or_404(db, model_id)
-    # Without this check, an unknown assignee only fails at the database's
-    # foreign-key constraint on commit, which surfaces as a 500. It is a
-    # client input error, so it gets a 422 that says what is wrong.
+    model = db.get(ModelRecord, model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    if not payload.description.strip():
+        raise HTTPException(status_code=422, detail="Finding requires a non-empty description")
     if db.get(User, payload.assigned_to) is None:
-        raise HTTPException(status_code=422, detail="Assigned user not found")
+        raise HTTPException(status_code=422, detail="Assignee does not exist")
 
     finding = Finding(
         model_id=model_id,
@@ -75,53 +69,7 @@ def list_findings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Oldest first, so the tracker reads in the order issues were raised.
-    An unknown model is a 404, not an empty list: an empty list would read
-    as "this model has no findings" when the model doesn't exist at all."""
-    _get_model_or_404(db, model_id)
-    return list(
-        db.scalars(
-            select(Finding).where(Finding.model_id == model_id).order_by(Finding.created_at)
-        )
-    )
-
-
-@router.get("/api/findings", response_model=list[FindingListOut])
-def list_all_findings(
-    model_id: uuid.UUID | None = None,
-    status: FindingStatus | None = None,
-    mine: bool = Query(default=False, description="Only findings assigned to the caller"),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    page: Pagination = Depends(pagination_params),
-):
-    """Portfolio-wide findings tracker (FR8), used by the Findings page and
-    the Dashboard. Filtering runs in the database, not in the browser.
-
-    Newest first, since the tracker is a work queue. Read access matches
-    the per-model list above and GET /api/models: any signed-in user.
-    """
-    stmt = (
-        select(Finding, ModelRecord.name, User.name)
-        .join(ModelRecord, ModelRecord.id == Finding.model_id)
-        .join(User, User.id == Finding.assigned_to)
-    )
-    if model_id is not None:
-        stmt = stmt.where(Finding.model_id == model_id)
-    if status is not None:
-        stmt = stmt.where(Finding.status == status)
-    if mine:
-        stmt = stmt.where(Finding.assigned_to == current_user.id)
-    stmt = stmt.order_by(Finding.created_at.desc(), Finding.id).limit(page.limit).offset(page.offset)
-
-    return [
-        FindingListOut(
-            **FindingOut.model_validate(finding).model_dump(),
-            model_name=model_name,
-            assignee_name=assignee_name,
-        )
-        for finding, model_name, assignee_name in db.execute(stmt)
-    ]
+    return list(db.scalars(select(Finding).where(Finding.model_id == model_id)))
 
 
 @router.get("/api/findings", response_model=list[FindingWithModelOut])
@@ -186,12 +134,7 @@ def update_finding_status(
         raise HTTPException(status_code=403, detail="Only whoever raised the finding can resolve or reopen it")
 
     finding.status = payload.status
-    if payload.status == FindingStatus.RESOLVED:
-        finding.resolved_at = datetime.now(timezone.utc)
-    else:
-        # Reopening a resolved finding must clear the old resolution time,
-        # otherwise an open finding would still report when it was "resolved".
-        finding.resolved_at = None
+    finding.resolved_at = datetime.now(timezone.utc) if payload.status == FindingStatus.RESOLVED else None
 
     write_audit_log(
         db, actor_id=current_user.id, action="update_finding_status",

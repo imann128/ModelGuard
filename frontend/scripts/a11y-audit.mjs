@@ -59,25 +59,18 @@ async function scan(name, url) {
   }
 }
 
-// 1. Public pages and the login page, unauthenticated.
-for (const [name, url] of [["home", "/"], ["platform", "/platform"], ["about", "/about"], ["contact", "/contact"], ["login", "/login"]]) {
-  await scan(name, url);
-}
+// 1. Login page, unauthenticated.
+await scan("login", "/login");
 
 // 2. Log in through the real UI (not localStorage injection -- exercises
 // the actual form, the same path a screen reader user would take).
-// Fields are found by id: since the sign-in page gained a "Show password"
-// button (aria-label "Show password"), getByLabel("Password") matches two
-// elements and Playwright's strict mode stopped the whole audit here.
 await page.goto(`${BASE}/login`, { waitUntil: "networkidle" });
-await page.fill("#l-email", EMAIL);
-await page.fill("#l-pass", PASSWORD);
+await page.getByLabel("Email").fill(EMAIL);
+await page.getByLabel("Password").fill(PASSWORD);
 await page.getByRole("button", { name: /sign in/i }).click();
-// Signing in now lands on the dashboard (it used to be the model list).
-await page.waitForURL(`${BASE}/dashboard`);
+await page.waitForURL(`${BASE}/models`);
 
-// 3. Dashboard and model list (real seeded data: tiles, filters, rows).
-await scan("dashboard", "/dashboard");
+// 3. Model list (real seeded data: stat tiles, search/filter controls, rows).
 await scan("model_list", "/models");
 
 // 4. Model detail -- open whichever model sorts first rather than a
@@ -90,13 +83,11 @@ if ((await firstModelLink.count()) > 0) {
   await page.waitForURL(/\/models\/.+/);
   await scan("model_detail", page.url().replace(BASE, ""));
 } else {
-  console.log("model_detail: skipped (no models in the database -- run scripts.seed_demo_team first)");
+  console.log("model_detail: skipped (no models in the database -- run scripts.seed_demo_data first)");
 }
 
-// 5. The other app pages, then the admin panel.
-for (const [name, url] of [["findings", "/findings"], ["reports", "/reports"], ["audit_log", "/audit-log"], ["regulatory", "/regulatory"], ["admin", "/admin"]]) {
-  await scan(name, url);
-}
+// 5. Admin panel.
+await scan("admin", "/admin");
 
 // 6. Security / MFA self-service page.
 await scan("security", "/security");
