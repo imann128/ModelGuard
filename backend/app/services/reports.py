@@ -16,15 +16,14 @@ from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.audit import AuditLog
@@ -56,6 +55,11 @@ def generate_model_audit_package_pdf(db: Session, model: ModelRecord) -> bytes:
     styles = getSampleStyleSheet()
     story = []
 
+    # ReportLab's Paragraph parses its text as mini-XML markup, so a model
+    # name such as "Credit <b>Score" or "Model <v2" would raise a parse error
+    # and turn the whole download into a 500. User-entered text is escaped
+    # before it goes into a Paragraph. (Table cells take plain strings and
+    # are not parsed, so they need no escaping.)
     story.append(Paragraph(f"Model Audit Package: {escape(model.name)}", styles["Title"]))
     story.append(
         Paragraph(
@@ -145,14 +149,7 @@ def generate_model_audit_package_pdf(db: Session, model: ModelRecord) -> bytes:
     audit_entries = list(
         db.scalars(
             select(AuditLog)
-            # Same scope as the model's Audit trail tab: the model, its findings and documents.
-            .where(
-                or_(
-                    AuditLog.target_id == model.id,
-                    AuditLog.target_id.in_(select(Finding.id).where(Finding.model_id == model.id)),
-                    cast(AuditLog.payload, String).contains(str(model.id)),
-                )
-            )
+            .where(AuditLog.target_type == "model", AuditLog.target_id == model.id)
             .order_by(AuditLog.created_at)
         )
     )
@@ -164,28 +161,20 @@ def generate_model_audit_package_pdf(db: Session, model: ModelRecord) -> bytes:
             )
         story.append(_make_table(rows, col_widths=[1.5 * inch, 3 * inch, 2 * inch]))
     else:
-        story.append(Paragraph("No audit entries for this model.", styles["Normal"]))
+        story.append(Paragraph("No audit entries directly targeting this model.", styles["Normal"]))
 
     doc.build(story)
     return buffer.getvalue()
 
 
-_CELL = ParagraphStyle("cell", fontName="Helvetica", fontSize=8, leading=10)
-_HEAD = ParagraphStyle("head", parent=_CELL, textColor=colors.white)
-
-
 def _make_table(rows: list[list[str]], col_widths: list[float]) -> Table:
-    # Paragraphs wrap long text inside the column. Cell text is user input, so it
-    # is escaped: ReportLab would otherwise read it as markup (including <img>).
-    wrapped = [
-        [Paragraph(escape(str(value)).replace("\n", "<br/>"), _HEAD if i == 0 else _CELL) for value in row]
-        for i, row in enumerate(rows)
-    ]
-    table = Table(wrapped, colWidths=col_widths, repeatRows=1)
+    table = Table(rows, colWidths=col_widths, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
@@ -193,6 +182,20 @@ def _make_table(rows: list[list[str]], col_widths: list[float]) -> Table:
         )
     )
     return table
+
+
+def _force_text_cells(ws) -> None:
+    """Spreadsheet formula injection: openpyxl stores any string that starts
+    with "=" as a live formula, so a model (or user) named
+    '=HYPERLINK("http://evil.example","Click")' became a clickable formula in
+    the export, run by whoever opens the file. Every user-entered value is
+    meant as text, so any cell that openpyxl typed as a formula is turned
+    back into a plain string. Excel then shows the text and runs nothing.
+    (Strings starting with +, - or @ are already stored as text by openpyxl.)"""
+    for row in ws.iter_rows():
+        for cell in row:
+            if cell.data_type == "f":
+                cell.data_type = "s"
 
 
 def generate_portfolio_summary_xlsx(db: Session) -> bytes:
@@ -212,23 +215,23 @@ def generate_portfolio_summary_xlsx(db: Session) -> bytes:
 
     models = list(db.scalars(select(ModelRecord).order_by(ModelRecord.name)))
     for model in models:
-        open_findings_count = len(
-            list(
-                db.scalars(
-                    select(Finding).where(
-                        Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED
-                    )
-                )
-            )
+        # COUNT in the database instead of loading every open finding row
+        # into Python just to take len() of the list.
+        open_findings_count = db.scalar(
+            select(func.count())
+            .select_from(Finding)
+            .where(Finding.model_id == model.id, Finding.status != FindingStatus.RESOLVED)
         )
+        # limit(1): only the newest PSI row is needed, not the whole history.
         latest_psi = db.scalar(
             select(Metric)
             .where(Metric.model_id == model.id, Metric.metric_type == MetricType.PSI)
             .order_by(Metric.computed_at.desc())
+            .limit(1)
         )
         ws.append(
             [
-                ILLEGAL_CHARACTERS_RE.sub("", model.name),
+                model.name,
                 _user_label(db, model.owner_id),
                 _user_label(db, model.assigned_validator_id),
                 model.tier.value.replace("_", " ").upper(),
@@ -240,11 +243,7 @@ def generate_portfolio_summary_xlsx(db: Session) -> bytes:
             ]
         )
 
-    # Names are user input. Store every string as text so "=..." is never run as a formula.
-    for row in ws.iter_rows(min_row=2):
-        for cell in row:
-            if isinstance(cell.value, str):
-                cell.data_type = "s"
+    _force_text_cells(ws)
 
     for col_idx, header in enumerate(headers, start=1):
         ws.column_dimensions[get_column_letter(col_idx)].width = max(14, len(header) + 2)

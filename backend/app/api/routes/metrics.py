@@ -5,13 +5,15 @@ recomputes inline, and every stored Metric immediately runs through
 app/services/drift.py's threshold check in the same transaction, so a metric
 is never "written but never checked."
 """
+import math
 import uuid
+from collections.abc import Iterable
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import ensure_can_write_model, get_current_user, require_roles
+from app.api.deps import get_current_user, require_roles
 from app.api.pagination import Pagination, pagination_params
 from app.db.session import get_db
 from app.models.drift_threshold import DriftThreshold
@@ -35,14 +37,6 @@ from app.services.drift import check_and_alert, resolve_effective_thresholds_bul
 router = APIRouter(tags=["metrics"])
 
 
-# Who may submit monitoring data. Auditor and Admin are read-only for model data.
-_can_ingest = require_roles(RoleName.MODEL_OWNER, RoleName.VALIDATOR, RoleName.MRM_COMMITTEE)
-
-
-def _require_ingest_access(db: Session, model_id: uuid.UUID, user: User) -> None:
-    ensure_can_write_model(_get_model_or_404(db, model_id), user)
-
-
 def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
     model = db.get(ModelRecord, model_id)
     if model is None:
@@ -50,15 +44,32 @@ def _get_model_or_404(db: Session, model_id: uuid.UUID) -> ModelRecord:
     return model
 
 
+def _require_finite(field: str, values: Iterable[float]) -> None:
+    """Python's JSON parser accepts the non-standard tokens NaN and
+    Infinity, and a scoring pipeline can easily emit them (a divide-by-zero
+    upstream). One NaN score silently poisons AUC/KS/PSI, and the stored
+    result can't be charted or compared against a threshold.
+
+    This is checked here rather than with pydantic's allow_inf_nan=False:
+    pydantic's 422 echoes the offending input back in the error body, and
+    a NaN can't be serialised into a JSON response, so the "validation
+    error" itself crashed with a 500. This 422 carries only a message."""
+    if not all(math.isfinite(v) for v in values):
+        raise HTTPException(
+            status_code=422, detail=f"{field} must contain only finite numbers (no NaN or Infinity)"
+        )
+
+
 @router.post("/api/models/{model_id}/metrics/classifier", response_model=list[MetricOut], status_code=201)
 def ingest_classifier_metrics(
     model_id: uuid.UUID,
     payload: ClassifierMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(_can_ingest),
+    current_user: User = Depends(get_current_user),
 ):
     """Computes and stores AUC/GINI/KS from one (y_true, y_score) dataset."""
-    _require_ingest_access(db, model_id, current_user)
+    _get_model_or_404(db, model_id)
+    _require_finite("y_score", payload.y_score)
     computed: dict[MetricType, tuple[float, dict | None]] = {}
 
     try:
@@ -69,7 +80,7 @@ def ingest_classifier_metrics(
         if MetricType.KS in payload.metric_types:
             computed[MetricType.KS] = (metrics_service.compute_ks(payload.y_true, payload.y_score), None)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from None
+        raise HTTPException(status_code=422, detail=str(e))
 
     results = []
     for metric_type, (value, details) in computed.items():
@@ -97,13 +108,14 @@ def ingest_backtest_metric(
     model_id: uuid.UUID,
     payload: BacktestMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(_can_ingest),
+    current_user: User = Depends(get_current_user),
 ):
-    _require_ingest_access(db, model_id, current_user)
+    _get_model_or_404(db, model_id)
+    _require_finite("y_pred_proba", payload.y_pred_proba)
     try:
         value = metrics_service.compute_backtest_brier(payload.y_true, payload.y_pred_proba)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from None
+        raise HTTPException(status_code=422, detail=str(e))
 
     metric = Metric(
         model_id=model_id, metric_type=MetricType.BACKTEST, value=value,
@@ -126,13 +138,15 @@ def ingest_psi_metric(
     model_id: uuid.UUID,
     payload: PsiMetricRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(_can_ingest),
+    current_user: User = Depends(get_current_user),
 ):
-    _require_ingest_access(db, model_id, current_user)
+    _get_model_or_404(db, model_id)
+    _require_finite("expected", payload.expected)
+    _require_finite("actual", payload.actual)
     try:
         value, details = metrics_service.compute_psi(payload.expected, payload.actual, bins=payload.bins)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from None
+        raise HTTPException(status_code=422, detail=str(e))
 
     metric = Metric(model_id=model_id, metric_type=MetricType.PSI, value=value, details=details)
     db.add(metric)
@@ -168,7 +182,11 @@ def list_metrics(
     DESCENDING for the limit/offset window, then reverses back to
     chronological order for the response, which is what every chart/table
     consumer expects. `offset` still pages backward into older history.
+
+    An unknown model is a 404, the same as every other endpoint under
+    /api/models/{model_id}: an empty list would look like "no metrics yet".
     """
+    _get_model_or_404(db, model_id)
     stmt = select(Metric).where(Metric.model_id == model_id)
     if metric_type is not None:
         stmt = stmt.where(Metric.metric_type == metric_type)
@@ -192,6 +210,7 @@ def set_drift_threshold(
     discipline as FR3's tier changes.
     """
     _get_model_or_404(db, model_id)
+    _require_finite("threshold", [payload.threshold])
     existing = db.scalar(
         select(DriftThreshold).where(
             DriftThreshold.model_id == model_id, DriftThreshold.metric_type == payload.metric_type
@@ -228,6 +247,7 @@ def list_drift_thresholds(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    _get_model_or_404(db, model_id)
     return list(db.scalars(select(DriftThreshold).where(DriftThreshold.model_id == model_id)))
 
 

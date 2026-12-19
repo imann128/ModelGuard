@@ -53,7 +53,7 @@ def test_audit_package_404_for_unknown_model(client, make_user):
 
 def test_portfolio_summary_xlsx_is_valid_and_lists_models(client, make_user):
     owner = make_user(["model_owner"])
-    register_model(client, owner, name="Portfolio Test Model XYZ")
+    model = register_model(client, owner, name="Portfolio Test Model XYZ")
 
     r = client.get("/api/reports/portfolio-summary", headers=owner["headers"])
     assert r.status_code == 200

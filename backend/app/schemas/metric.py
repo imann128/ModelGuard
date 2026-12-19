@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import MetricType
 
@@ -18,13 +18,7 @@ from app.models.enums import MetricType
 _MAX_METRIC_ARRAY_LENGTH = 1_000_000
 
 
-class _FiniteModel(BaseModel):
-    """Rejects NaN and Infinity, which JSON parsers accept and metrics cannot use."""
-
-    model_config = {"allow_inf_nan": False}
-
-
-class ClassifierMetricRequest(_FiniteModel):
+class ClassifierMetricRequest(BaseModel):
     """AUC / Gini / KS all derive from the same (y_true, y_score) inputs."""
 
     y_true: list[int] = Field(..., min_length=2, max_length=_MAX_METRIC_ARRAY_LENGTH)
@@ -46,7 +40,7 @@ class ClassifierMetricRequest(_FiniteModel):
         return self
 
 
-class BacktestMetricRequest(_FiniteModel):
+class BacktestMetricRequest(BaseModel):
     y_true: list[int] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
     y_pred_proba: list[float] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
 
@@ -57,7 +51,7 @@ class BacktestMetricRequest(_FiniteModel):
         return self
 
 
-class PsiMetricRequest(_FiniteModel):
+class PsiMetricRequest(BaseModel):
     expected: list[float] = Field(..., min_length=10, max_length=_MAX_METRIC_ARRAY_LENGTH)
     actual: list[float] = Field(..., min_length=1, max_length=_MAX_METRIC_ARRAY_LENGTH)
     bins: int = Field(default=10, ge=2, le=50)
@@ -76,8 +70,19 @@ class MetricOut(BaseModel):
 
 class DriftThresholdSet(BaseModel):
     metric_type: MetricType
-    threshold: float = Field(..., ge=0, le=10)
-    rationale: str = Field(..., min_length=1, max_length=2000, description="Required: no silent/undocumented thresholds")
+    threshold: float
+    rationale: str = Field(..., min_length=1, description="Required: no silent/undocumented thresholds")
+
+    @field_validator("rationale")
+    @classmethod
+    def _rationale_has_text(cls, v: str) -> str:
+        """min_length=1 alone lets a single space through, which satisfies
+        the letter of "rationale required" but not its point (an audited,
+        human-readable reason for the threshold)."""
+        v = v.strip()
+        if not v:
+            raise ValueError("A rationale is required when setting a drift threshold")
+        return v
 
 
 class DriftThresholdOut(BaseModel):

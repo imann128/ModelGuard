@@ -7,6 +7,7 @@ the wire) rather than just that the code runs without raising.
 import time
 import uuid
 
+import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings

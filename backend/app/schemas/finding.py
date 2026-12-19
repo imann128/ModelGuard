@@ -1,19 +1,34 @@
 import uuid
 from datetime import date, datetime
 
-from typing import Annotated
-
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.enums import FindingStatus
 
 
+# A finding is a short issue description (comparable to a GitHub issue
+# title plus a paragraph), not a document: documents have their own upload
+# endpoint. The cap keeps one request from storing an arbitrarily large
+# text blob in the findings table and in every audit-package PDF.
+_MAX_DESCRIPTION_LENGTH = 5000
+
+
 class FindingCreate(BaseModel):
-    # Emptiness is still rejected in the route with its own message; this
-    # bounds the length and strips padding.
-    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+    description: str = Field(..., max_length=_MAX_DESCRIPTION_LENGTH)
     assigned_to: uuid.UUID
     due_date: date | None = None
+
+    @field_validator("description")
+    @classmethod
+    def _strip_and_require_text(cls, v: str) -> str:
+        """Whitespace-only descriptions are rejected here, at the schema
+        layer, so the client gets a normal 422 validation error. The stored
+        text is stripped so the tracker and the PDF don't show stray
+        leading/trailing blank lines."""
+        v = v.strip()
+        if not v:
+            raise ValueError("Finding requires a non-empty description")
+        return v
 
 
 class FindingStatusUpdate(BaseModel):
@@ -34,9 +49,10 @@ class FindingOut(BaseModel):
     model_config = {"from_attributes": True, "protected_namespaces": ()}
 
 
-class FindingWithModelOut(FindingOut):
-    """Global findings tracker row: the finding plus the names the table
-    shows, resolved in the same query instead of one request per row."""
+class FindingListOut(FindingOut):
+    """A row in the portfolio-wide findings tracker (GET /api/findings).
+    Carries the model and assignee names so the Findings and Dashboard pages
+    can render a table without one extra request per row."""
 
     model_name: str
     assignee_name: str
